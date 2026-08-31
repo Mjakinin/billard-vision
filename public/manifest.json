@@ -1,0 +1,30 @@
+{
+  "name": "Snooker Scoreboard",
+  "short_name": "Snooker",
+  "description": "Live Snooker-Scoreboard für Runden mit Freunden: Spieler erfassen, Punkte buchen & Ranking.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07110d",
+  "theme_color": "#07110d",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/crown.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
