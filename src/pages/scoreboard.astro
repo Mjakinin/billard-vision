@@ -9,7 +9,7 @@ import "../styles/global.css";
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta
       name="description"
-      content="Snooker-Scoreboard mit Spielerlisten, Punktebuttons und automatischer Sortierung."
+      content="Snooker-Scoreboard mit Spielerlisten, Live-Kamera-Sync, Easy/Hard-Modus und Match-Verlauf."
     />
     <meta name="theme-color" content="#07110d" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -29,28 +29,67 @@ import "../styles/global.css";
   <body>
     <div class="page-shell app-page">
       <nav class="site-nav" aria-label="Hauptnavigation">
-        <a class="brand" href="/">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <span>Snooker Scoreboard</span>
-        </a>
-        <a class="nav-link" href="/">Startseite</a>
+        <div class="nav-left">
+          <button
+            type="button"
+            class="sidebar-toggle-btn"
+            data-sidebar-toggle
+            aria-expanded="true"
+            title="Spieler- & Setup-Panel links ein- oder ausklappen"
+          >
+            <span data-sidebar-toggle-icon aria-hidden="true">«</span>
+            <span data-sidebar-toggle-label>Panel ausblenden</span>
+          </button>
+          <a class="brand" href="/">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <span>Snooker Scoreboard</span>
+          </a>
+        </div>
+        <div class="nav-right">
+          <button
+            type="button"
+            class="quick-mode-pill"
+            data-quick-mode-toggle
+            title="Zwischen Easy (-1) und Hard (-4) Foul-Modus umschalten"
+          >
+            Easy (-1)
+          </button>
+          <div class="vision-health-pill" data-vision-health-pill data-level="idle" aria-live="polite">
+            <span class="health-dot" aria-hidden="true"></span>
+            <span data-vision-health-text>Kamera getrennt (Manuell)</span>
+          </div>
+          <a class="nav-link" href="/">Startseite</a>
+        </div>
       </nav>
 
       <main>
         <header class="scoreboard-header">
           <div>
-            <p class="eyebrow">Live ranking</p>
+            <p class="eyebrow">Live ranking &amp; vision sync</p>
             <h1>Scoreboard</h1>
           </div>
           <p class="lead">
-            Frame-ready fuer grosse Screens & Handys: Spieler hinzufuegen, Kugelwerte buchen,
-            Ranking laufen lassen.
+            Frame-ready fuer grosse Screens &amp; Handys: Spieler hinzufuegen, live per Kamera
+            oder manuell buchen, jederzeit korrigieren.
           </p>
         </header>
 
-        <section class="scoreboard-layout" aria-label="Snooker Scoreboard">
-          <aside class="control-area" aria-label="Spieler verwalten">
-            <h2>Spieler</h2>
+        <section class="scoreboard-layout" data-scoreboard-layout data-sidebar-collapsed="false" aria-label="Snooker Scoreboard">
+          <!-- LEFT: Collapsible Controls, Mode Switch & Camera Sync -->
+          <aside class="control-area" data-control-area aria-label="Spieler und Einstellungen">
+            <div class="control-area-header">
+              <h2>Spieler</h2>
+              <button
+                type="button"
+                class="collapse-icon-btn"
+                data-sidebar-collapse
+                title="Panel nach links einklappen"
+                aria-label="Spieler-Panel einklappen"
+              >
+                «
+              </button>
+            </div>
+
             <form class="player-form" data-player-form>
               <label class="field-label" for="player-name">Name</label>
               <div class="input-row">
@@ -77,6 +116,57 @@ import "../styles/global.css";
               <div class="sort-status" data-sort-status hidden></div>
             </div>
 
+            <!-- Easy / Hard Foul Mode Switch -->
+            <div class="control-section">
+              <div class="section-label-row">
+                <span class="field-label">Foul-Modus (live umschaltbar)</span>
+              </div>
+              <div class="mode-switch" role="group" aria-label="Foul Modus">
+                <button
+                  type="button"
+                  class="mode-button is-active"
+                  data-foul-mode="easy"
+                  aria-pressed="true"
+                >
+                  Easy (-1)
+                </button>
+                <button
+                  type="button"
+                  class="mode-button"
+                  data-foul-mode="hard"
+                  aria-pressed="false"
+                >
+                  Hard (-4)
+                </button>
+              </div>
+              <p class="mini-hint" data-mode-hint>
+                Standard: Easy Mode. Jedes geloggte Foul zaehlt -1 (jederzeit wechselbar).
+              </p>
+            </div>
+
+            <!-- Vision Camera Sync -->
+            <div class="control-section">
+              <div class="section-label-row">
+                <span class="field-label">Kamera-Sync (Vision)</span>
+                <span class="sync-badge" data-sync-badge>Aus</span>
+              </div>
+              <div class="vision-input-row">
+                <input
+                  class="player-input vision-url-input"
+                  type="text"
+                  data-vision-url
+                  value="ws://127.0.0.1:8765/ws"
+                  aria-label="Vision WebSocket URL"
+                />
+                <button type="button" class="secondary-button compact-btn" data-vision-toggle>
+                  Verbinden
+                </button>
+              </div>
+              <p class="mini-hint" data-vision-hint>
+                Verbindet lokal automatisch mit dem Vision-Tracker fuer automatische Punktebuchung.
+              </p>
+            </div>
+
             <div class="score-guide">
               <div class="ball-legend" aria-label="Snooker Punktwerte">
                 <span class="legend-ball ball-red">1</span>
@@ -88,10 +178,11 @@ import "../styles/global.css";
                 <span class="legend-ball ball-black">7</span>
               </div>
               <p>Rot: +1, Farben: +2 bis +7.</p>
-              <p>Strafen koennen mit -1 und -4 gebucht werden.</p>
+              <p data-foul-guide>Aktives Foul: -1 Punkt (Easy Mode).</p>
             </div>
           </aside>
 
+          <!-- MIDDLE: Live Leaderboard + Active Player Banner -->
           <section class="player-list" aria-label="Aktuelle Rangliste">
             <div class="list-heading">
               <div>
@@ -104,11 +195,113 @@ import "../styles/global.css";
                 <span></span>
               </div>
             </div>
+
+            <!-- Live Camera Event Toast -->
+            <div class="live-toast" data-live-toast hidden aria-live="polite"></div>
+
+            <!-- Active Player / Turn Bar -->
+            <div class="turn-banner" data-turn-banner hidden>
+              <div class="turn-info">
+                <span class="turn-eyebrow">Am Tisch / Dran</span>
+                <strong class="turn-player-name" data-active-player-name>—</strong>
+                <span class="turn-shot-status" data-shot-indicator hidden>Stoss laeuft …</span>
+              </div>
+              <div class="turn-actions">
+                <button
+                  type="button"
+                  class="turn-btn turn-btn-undo"
+                  data-undo-turn
+                  disabled
+                  title="Letzten Stoss rueckgaengig machen und gleichen Spieler nochmal schiessen lassen"
+                >
+                  ↺ Nochmal (Undo)
+                </button>
+                <button
+                  type="button"
+                  class="turn-btn turn-btn-next"
+                  data-next-player
+                  title="Zum naechsten Spieler wechseln"
+                >
+                  Naechster →
+                </button>
+              </div>
+            </div>
+
             <div class="empty-state" data-empty-state>
               Noch keine Spieler. Fuege links den ersten Namen hinzu und starte den Frame.
             </div>
             <div class="players" data-player-list></div>
           </section>
+
+          <!-- RIGHT: Live Debug Video Preview + Live Shot & Match Log -->
+          <aside class="right-column" aria-label="Live Kamera und Spielverlauf">
+            <!-- Toggleable Live Debug Video Card -->
+            <section class="vision-preview-card" data-vision-preview-card>
+              <div class="preview-header">
+                <div>
+                  <p class="table-label">Vision Feed</p>
+                  <h2>Live-Kamera</h2>
+                </div>
+                <div class="preview-actions">
+                  <button
+                    type="button"
+                    class="log-clear-btn"
+                    data-preview-view-toggle
+                    hidden
+                    title="Zwischen Draufsicht und Rohbild wechseln"
+                  >
+                    Draufsicht
+                  </button>
+                  <button
+                    type="button"
+                    class="log-clear-btn"
+                    data-preview-toggle
+                    aria-expanded="false"
+                  >
+                    Einblenden
+                  </button>
+                </div>
+              </div>
+              <div class="preview-body" data-preview-body hidden>
+                <div class="preview-frame">
+                  <img data-preview-img alt="Live Snooker Debug-Ansicht mit Kugelerkennung" />
+                </div>
+                <div class="preview-footer">
+                  <span class="mini-hint" data-preview-caption>Erkennungs-Overlay live vom Vision-Server</span>
+                  <button type="button" class="log-clear-btn" data-preview-autodetect>
+                    Auto-Detect
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Live Match Log -->
+            <section class="shot-log-panel" aria-label="Live Spielverlauf">
+              <div class="log-header">
+                <div>
+                  <p class="table-label">Event Log</p>
+                  <h2>Verlauf</h2>
+                </div>
+                <button
+                  type="button"
+                  class="log-clear-btn"
+                  data-reset-match
+                  title="Alle Punkte und Verlauf loeschen (Spieler bleiben)"
+                >
+                  Neuer Frame
+                </button>
+              </div>
+
+              <p class="log-subtitle">
+                Wann wer welche Kugel in welche Tasche gelocht hat – klicke auf ✎ zum Korrigieren.
+              </p>
+
+              <div class="log-empty" data-log-empty>
+                Noch keine Stoesse geloggt. Sobald eine Kugel faellt oder gebucht wird, erscheint sie hier live.
+              </div>
+              <div class="log-list" data-log-list></div>
+            </section>
+          </aside>
         </section>
       </main>
     </div>

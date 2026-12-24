@@ -1,4 +1,4 @@
-const CACHE_NAME = 'snooker-scoreboard-v1';
+const CACHE_NAME = 'snooker-scoreboard-v2';
 const PRECACHE_URLS = [
   '/',
   '/scoreboard',
@@ -30,6 +30,24 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
+  const isDocument = event.request.mode === 'navigate' || event.request.headers.get('accept')?.includes('text/html');
+
+  // Network-first for HTML pages so new builds appear immediately, falling back to cache offline
+  if (isDocument) {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return networkResponse;
+        })
+        .catch(() => caches.match(event.request).then((res) => res || caches.match('/scoreboard') || caches.match('/')))
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) {
@@ -47,10 +65,6 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
         }
         return networkResponse;
-      }).catch(() => {
-        if (event.request.headers.get('accept')?.includes('text/html')) {
-          return caches.match('/') || caches.match('/scoreboard');
-        }
       });
     })
   );
