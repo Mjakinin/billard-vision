@@ -88,7 +88,7 @@ let foulMode = "easy"; // "easy" (-1) | "hard" (-4)
 let editingEventId = null;
 let sidebarCollapsed = false;
 let previewOpen = false;
-let previewView = "warped"; // "warped" | "raw"
+let previewView = "raw"; // "raw" | "warped"
 let userExplicitlyDisconnected = false;
 
 let sortTimer = null;
@@ -285,14 +285,14 @@ function updatePreviewStream() {
   }
   if (previewViewToggleBtn) {
     previewViewToggleBtn.hidden = !previewOpen;
-    previewViewToggleBtn.textContent = previewView === "warped" ? "Draufsicht" : "Rohbild";
+    previewViewToggleBtn.textContent = previewView === "raw" ? "Kamerabild" : "Draufsicht";
   }
   if (previewOpen) {
     const base = getVisionHttpBase();
     previewImgEl.src = `${base}/stream/${previewView}?t=${Date.now()}`;
     if (previewCaptionEl) {
       previewCaptionEl.textContent = socketConnected
-        ? `Live-Stream (${previewView === "warped" ? "Draufsicht + Erkennung" : "Kamerabild + 4 Ecken"})`
+        ? `Live-Stream (${previewView === "raw" ? "Kamerabild + Erkennung" : "Draufsicht 2D"})`
         : "Stream aktiv – verbinde Vision-Server falls leer";
     }
   } else {
