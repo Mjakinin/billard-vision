@@ -207,7 +207,6 @@ class ShotAndPocketTracker:
 
         self._active_shot_id: Optional[str] = None
         self._calm_streak = 0
-        self._motion_streak = 0
         self._baseline_counts: Dict[str, int] = {}
         self._baseline_positions: List[Tuple[str, float, float]] = []
         self._baseline_ready = False
@@ -215,6 +214,8 @@ class ShotAndPocketTracker:
         self._shot_midtable_losses: List[DisappearedTrack] = []
         self._pending_respots: set[str] = set()
         self._shot_had_obstruction = False
+        self._occluded_idle = False
+        self._clear_frames = 0
         self._shot_had_hand = False
         self._shot_free_rolling_frames = 0
         self._shot_peak_speed = 0.0
@@ -235,12 +236,13 @@ class ShotAndPocketTracker:
         self.state = "IDLE"
         self._active_shot_id = None
         self._calm_streak = 0
-        self._motion_streak = 0
         self._shot_disappearances.clear()
         self._shot_midtable_losses.clear()
         self._quiet_since = None
         self._last_frame_time = None
         self._shot_had_obstruction = False
+        self._occluded_idle = False
+        self._clear_frames = 0
         self._shot_had_hand = False
         self._shot_free_rolling_frames = 0
         self._shot_peak_speed = 0.0
@@ -801,6 +803,24 @@ class ShotAndPocketTracker:
         rows, cols = linear_sum_assignment(distances)
         return float(distances[rows, cols].max())
 
+    def _hidden_stroke_evidence(self, positions) -> bool:
+        """Require two independent movements, with the other balls still aligned."""
+        if self.game_mode not in ("snooker", "8ball"):
+            return False
+        before = self._baseline_positions
+        cue = [(x, y) for c, x, y in before if c == "white"]
+        now = [(x, y) for c, x, y in positions if c == "white"]
+        if len(cue) != 1 or len(now) != 1 or math.dist(cue[0], now[0]) < 45:
+            return False
+        # A label exchange cannot empty the original spot. A camera shift moves
+        # the whole field. A respot or ball-in-hand alone cannot move a second ball.
+        if any(math.dist(cue[0], (x, y)) < 22 for _, x, y in positions):
+            return False
+        others = [(x, y) for c, x, y in before if c != "white"]
+        moved = [min(math.dist((x, y), p) for p in others)
+                 for c, x, y in positions if c != "white" and others]
+        return bool(moved and max(moved) >= 30 and sum(d <= 10 for d in moved) >= len(moved) / 2)
+
     def _has_touching_neighbor(
         self, x: float, y: float, cur_positions: List[Tuple[str, float, float]], radius_px: float = 26.0
     ) -> bool:
@@ -965,7 +985,8 @@ class ShotAndPocketTracker:
         #    (prevents label swaps, micro-jitter, or touching-ball flickers from firing fake misses!), OR
         # 2. A human hand moved/placed/respotted a ball manually (Ball-in-Hand / Strafball / Respot)
         #    so no ball ever rolled freely across open baize (`free_rolling_frames < 2`)!
-        if not confirmed_pots and (
+        hidden_stroke = self._shot_had_obstruction and self._hidden_stroke_evidence(cur_positions)
+        if not confirmed_pots and not hidden_stroke and (
             surviving_shift < 18.0
             or self._shot_max_travel < 22.0
             or (self._shot_had_hand and self._shot_free_rolling_frames < 2)
@@ -1081,6 +1102,11 @@ class ShotAndPocketTracker:
         motion_ratio = self._frame_motion_ratio(warped_frame, config)
 
         if health.obstructed:
+            if (self.state == "IDLE" and self.require_cue and self.assigner.locked
+                    and self._baseline_ready and not self._pending_respots
+                    and self.game_mode in ("snooker", "8ball") and not self._respot_cooldown):
+                self._occluded_idle = True
+                self._clear_frames = 0
             if self.state in ("SHOT_IN_PROGRESS", "SETTLING"):
                 self._shot_had_obstruction = True
                 self._shot_had_hand = True
@@ -1205,32 +1231,55 @@ class ShotAndPocketTracker:
         is_restarting_motion = (max_speed > 3.8) or has_directional_motion or (motion_ratio > 0.055)
 
         if self.state == "IDLE":
+            recovered = False
+            if self._occluded_idle:
+                # A player leaning over the table can hide the entire stroke.
+                # Preserve the last free view until tracks have settled again.
+                rolling = real_free_roller and any(
+                    t.stable_color == "white" and t.consistent_dir for t in visible_tracks)
+                if self._pending_respots or self._respot_cooldown or rolling:
+                    self._occluded_idle = False
+                else:
+                    clear = not (health.hand_detected or self._dynamic_hand_cooldown or is_moving)
+                    self._clear_frames = self._clear_frames + 1 if clear else 0
+                    if self._clear_frames < 6:
+                        return tracked, events
+                    complete = self._current_stable_counts() == self._baseline_counts
+                    if not complete and self._clear_frames < 14:
+                        return tracked, events
+                    self._occluded_idle = False
+                    if not complete:
+                        return tracked, [VisionEvent(
+                            type="shot_cancelled", game_mode=self.game_mode, requires_review=True,
+                            message="Bestand nach Verdeckung unklar – bitte Stoß prüfen")]
+                    positions = self._current_positions()
+                    recovered = self._hidden_stroke_evidence(positions)
+                    shot_start_moving = recovered
+                    if not recovered:
+                        self._baseline_positions = positions
             if shot_start_moving and self._baseline_ready:
-                self._motion_streak += 1
-                if self._motion_streak >= 1:
-                    self.state = "SHOT_IN_PROGRESS"
-                    self._shot_start_positions = list(self._baseline_positions)
-                    self._active_shot_id = new_id("shot")
-                    self._calm_streak = 0
-                    self._shot_disappearances.clear()
-                    self._shot_midtable_losses.clear()
-                    self._shot_had_obstruction = False
-                    self._shot_had_hand = bool(ball_touched_by_hand or self._dynamic_hand_cooldown > 0)
-                    self._shot_free_rolling_frames = 2 if cue_teleported_disp >= 45.0 else 1
-                    self._shot_peak_speed = max(max_speed, cue_teleported_disp * 0.5)
-                    self._shot_max_travel = max(max_free_inst_speed * 2.0, cue_teleported_disp)
-                    for tr in self.tracks.values():
-                        tr.shot_travel = 0.0
-                    events.append(
-                        VisionEvent(
-                            type="shot_started",
-                            game_mode=self.game_mode,
-                            shot_id=self._active_shot_id,
-                            message="Stoß erkannt …",
-                        )
+                self.state = "SHOT_IN_PROGRESS"
+                self._shot_start_positions = list(self._baseline_positions)
+                self._active_shot_id = new_id("shot")
+                self._calm_streak = 0
+                self._shot_disappearances.clear()
+                self._shot_midtable_losses.clear()
+                self._shot_had_obstruction = recovered
+                self._shot_had_hand = bool(ball_touched_by_hand or self._dynamic_hand_cooldown > 0)
+                self._shot_free_rolling_frames = 0 if recovered else (2 if cue_teleported_disp >= 45.0 else 1)
+                self._shot_peak_speed = max(max_speed, cue_teleported_disp * 0.5)
+                self._shot_max_travel = max(max_free_inst_speed * 2.0, cue_teleported_disp)
+                for tr in self.tracks.values():
+                    tr.shot_travel = 0.0
+                events.append(
+                    VisionEvent(
+                        type="shot_started",
+                        game_mode=self.game_mode,
+                        shot_id=self._active_shot_id,
+                        message="Stoß nach Verdeckung erkannt" if recovered else "Stoß erkannt …",
                     )
+                )
             else:
-                self._motion_streak = 0
                 stable_counts = self._current_stable_counts()
                 if stable_counts:
                     snooker_singletons = ("white", "yellow", "green", "brown", "blue", "pink", "black")
@@ -1320,7 +1369,6 @@ class ShotAndPocketTracker:
                     self.state = "IDLE"
                     self._active_shot_id = None
                     self._calm_streak = 0
-                    self._motion_streak = 0
                     self._shot_disappearances.clear()
                     self._shot_midtable_losses.clear()
                     self._shot_had_hand = False

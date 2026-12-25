@@ -103,6 +103,10 @@ class GameSession:
         if self.pipe.source.mode == "simulator" and self.rack and self.rack.get("live"):
             return []
         for e in events:
+            if e.requires_review:
+                self.review = e.message
+                self.pipe.set_paused(True)
+                return [e]
             if e.type == "ball_respotted" and self.rack and e.ball in self.rack["pending"]:
                 state = deepcopy(self.store.state)
                 state["rack"]["pending"].remove(e.ball)
@@ -118,7 +122,7 @@ class GameSession:
         except ValueError as exc:
             self.review = str(exc)
             self.pipe.set_paused(True)
-            return [VisionEvent(type="shot_cancelled", shot_id=end.shot_id, message=self.review)]
+            return [VisionEvent(type="shot_cancelled", shot_id=end.shot_id, message=self.review, requires_review=True)]
         end.switch_turn = decision.switch
         end.foul_occurred = bool(decision.foul)
         if self.rack["mode"] == "snooker":

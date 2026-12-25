@@ -326,3 +326,4 @@ class VisionEvent(BaseModel):
     message: Optional[str] = None
     timestamp: str = Field(default_factory=utc_now_iso)
     source: str = "camera"
+    requires_review: bool = False

@@ -197,3 +197,51 @@ def test_camera_requires_confirmed_inventory_and_recovers_after_restart(tmp_path
     session.undo()
     assert second.tracker.assigner.remaining["red"] == 10
     assert not session.store.state["events"]
+
+
+@pytest.mark.parametrize("scenario", ["stroke", "arm", "cue_in_hand", "camera_shift", "respot", "missing"])
+def test_hidden_stroke_after_yellow(scenario):
+    from app.calibration import TableCalibrator
+    from app.models import DetectedBall, TableHealth
+    from app.tracker import ShotAndPocketTracker
+    tr = ShotAndPocketTracker()
+    tr.require_cue = True
+    tr.external_rules = True
+    tr.assigner.lock(dict(GAME_INVENTORIES["snooker"], red=10))
+    cfg = TableCalibrator().config
+    image = np.zeros((520, 1000, 3), np.uint8)
+    before = [("white", 159, 66), ("yellow", 724, 329), ("green", 559, 254),
+              ("black", 429, 146), ("brown", 728, 182), ("blue", 478, 359), ("pink", 272, 176)]
+    before += [("red", x, y) for x, y in [(747, 234), (738, 151), (797, 451), (436, 189),
+               (253, 270), (229, 297), (264, 303), (236, 280), (265, 284), (249, 294)]]
+    after = before.copy()
+    if scenario in ("stroke", "cue_in_hand"):
+        after[0] = ("white", 232, 266)
+    if scenario == "stroke":
+        after[-6:] = [("red", x, y) for x, y in [(266, 266), (209, 415), (269, 307),
+                                                  (239, 284), (263, 284), (249, 300)]]
+    if scenario == "missing":
+        after.pop()
+    if scenario == "camera_shift":
+        after = [(c, x + 51, y) for c, x, y in before]
+    if scenario == "respot":
+        tr._pending_respots.add("yellow")
+        before.pop(1)
+    events = []
+    for i in range(108):
+        blocked = 15 <= i < 69
+        positions = [] if blocked else before if i < 15 else after
+        balls = [DetectedBall(color=c, x=x, y=y, radius=11, confidence=.99,
+                              class_probs={c: .99}, white_ratio=.48 if c == "white" else .01)
+                 for c, x, y in positions]
+        health = TableHealth(obstructed=blocked, hand_detected=blocked)
+        events.extend(tr.update(image, balls, cfg, health, frame_time=i / 18)[1])
+    if scenario == "stroke":
+        assert [e.type for e in events] == ["shot_started", "shot_ended"]
+        assert events[-1].switch_turn and not events[-1].potted_count
+        assert next(x for c, x, _ in tr._shot_start_positions if c == "white") == pytest.approx(159)
+    elif scenario == "missing":
+        assert len(events) == 1 and events[0].requires_review
+    else:
+        assert all(e.type == "ball_respotted" for e in events)
+    assert tr.assigner.remaining["red"] == 10
