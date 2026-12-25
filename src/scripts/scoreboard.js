@@ -81,6 +81,8 @@ const sidebarToggleLabel = document.querySelector("[data-sidebar-toggle-label]")
 const sidebarCollapseBtn = document.querySelector("[data-sidebar-collapse]");
 const quickModeToggleBtn = document.querySelector("[data-quick-mode-toggle]");
 const gameModeBtns = document.querySelectorAll("[data-game-mode-btn]");
+const camModeBtns = document.querySelectorAll("[data-cam-mode-btn]");
+const viewerIdleScreenEl = document.querySelector("[data-viewer-idle-screen]");
 
 const headerEyebrowEl = document.querySelector("[data-header-eyebrow]");
 const headerTitleEl = document.querySelector("[data-header-title]");
@@ -131,10 +133,14 @@ const foulGuideEl = document.querySelector("[data-foul-guide]");
 const turnBannerEl = document.querySelector("[data-turn-banner]");
 const turnEyebrowEl = document.querySelector("[data-turn-eyebrow]");
 const activePlayerNameEl = document.querySelector("[data-active-player-name]");
+const turnBreakPillEl = document.querySelector("[data-turn-break-pill]");
 const shotIndicatorEl = document.querySelector("[data-shot-indicator]");
 const pauseCameraBtn = document.querySelector("[data-pause-camera]");
 const undoTurnBtn = document.querySelector("[data-undo-turn]");
 const nextPlayerBtn = document.querySelector("[data-next-player]");
+const soundToggleBtn = document.querySelector("[data-sound-toggle]");
+const confettiLayerEl = document.querySelector("[data-confetti-layer]");
+const rackVisualEl = document.querySelector("[data-rack-visual]");
 
 const logListEl = document.querySelector("[data-log-list]");
 const logEmptyEl = document.querySelector("[data-log-empty]");
@@ -149,10 +155,26 @@ const visionHealthText = document.querySelector("[data-vision-health-text]");
 
 const previewToggleBtn = document.querySelector("[data-preview-toggle]");
 const previewViewToggleBtn = document.querySelector("[data-preview-view-toggle]");
+const previewFullscreenBtn = document.querySelector("[data-preview-fullscreen]");
 const previewBodyEl = document.querySelector("[data-preview-body]");
+const previewFrameEl = document.querySelector("[data-preview-frame]");
 const previewImgEl = document.querySelector("[data-preview-img]");
+const previewOfflineEl = document.querySelector("[data-preview-offline]");
 const previewCaptionEl = document.querySelector("[data-preview-caption]");
 const previewAutoDetectBtn = document.querySelector("[data-preview-autodetect]");
+const logSubtitleEl = document.querySelector("[data-log-subtitle]");
+
+const viewerBadgeEl = document.querySelector("[data-viewer-badge]");
+const viewerBadgeTextEl = document.querySelector("[data-viewer-badge-text]");
+const viewerCountPillEl = document.querySelector("[data-viewer-count-pill]");
+const viewerCountEl = document.querySelector("[data-viewer-count]");
+
+const camFullscreenEl = document.querySelector("[data-cam-fullscreen]");
+const fsImgEl = document.querySelector("[data-fs-img]");
+const fsStatusEl = document.querySelector("[data-fs-status]");
+const fsViewToggleBtn = document.querySelector("[data-fs-view-toggle]");
+const fsCloseBtn = document.querySelector("[data-fs-close]");
+const fsScorebugEl = document.querySelector("[data-fs-scorebug]");
 
 function defaultSnookerState() {
   return {
@@ -216,14 +238,22 @@ let pingTimer = null;
 
 let visionBackendLabel = "";
 let cameraPaused = false;
+let cameraEnabled = true;
+let viewerMatchLive = false;
+let viewerCount = 0;
+let camFullscreenOpen = false;
+let resolvedViewerBase = null;
+let endpointPollTimer = null;
 const clientId = `cli_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
-function deepClone(obj) {
-  return JSON.parse(JSON.stringify(obj));
-}
+const VIEWER_LIVE_STORAGE_KEY = "snooker_live_viewer_url_v1";
 
-function makeId(prefix) {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+function getUrlParam(name) {
+  try {
+    return new URLSearchParams(window.location.search).get(name);
+  } catch {
+    return null;
+  }
 }
 
 function isLocalEnvironment() {
@@ -232,33 +262,170 @@ function isLocalEnvironment() {
   return (
     host === "localhost" ||
     host === "127.0.0.1" ||
+    host === "::1" ||
     host.startsWith("192.168.") ||
     host.startsWith("10.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
     host.endsWith(".local") ||
     !host.includes(".")
   );
 }
 
+function detectReadOnlyViewerMode() {
+  const viewerFlag = getUrlParam("viewer") || getUrlParam("spectator");
+  if (viewerFlag === "1" || viewerFlag === "true") return true;
+  if (getUrlParam("live")) return true;
+  // Any public internet domain (e.g. https://snooker.maxim.tk) runs strictly as Read-Only Spectator!
+  return !isLocalEnvironment();
+}
+
+const isViewerMode = detectReadOnlyViewerMode();
+
+function getExplicitViewerHttpBase() {
+  const fromQuery = (getUrlParam("live") || "").trim();
+  if (fromQuery) {
+    const normalized = /^https?:\/\//i.test(fromQuery) ? fromQuery : `https://${fromQuery}`;
+    try {
+      const u = new URL(normalized);
+      sessionStorage.setItem(VIEWER_LIVE_STORAGE_KEY, u.origin);
+      return u.origin;
+    } catch {
+      // Ignore malformed query param
+    }
+  }
+  if (isLocalEnvironment()) {
+    const host = window.location.hostname || "localhost";
+    return `http://${host}:8766`;
+  }
+  return null;
+}
+
+function getViewerHttpBase() {
+  return getExplicitViewerHttpBase() || resolvedViewerBase || "";
+}
+
 function getDefaultVisionWsUrl() {
+  if (isViewerMode) {
+    const base = getViewerHttpBase();
+    if (!base) return "";
+    const u = new URL(base);
+    const wsProto = u.protocol === "https:" ? "wss:" : "ws:";
+    return `${wsProto}//${u.host}/ws/viewer`;
+  }
   const host = window.location.hostname;
   if (!host || host === "localhost" || host === "127.0.0.1") {
-    return "ws://127.0.0.1:8765/ws";
+    return "ws://localhost:8765/ws";
   }
   if (isLocalEnvironment()) {
     return `ws://${host}:8765/ws`;
   }
-  return "ws://127.0.0.1:8765/ws";
+  return "ws://localhost:8765/ws";
 }
 
 function getVisionHttpBase() {
+  if (isViewerMode) {
+    return getViewerHttpBase();
+  }
   const raw = (visionUrlInput?.value || getDefaultVisionWsUrl()).trim();
   try {
     const parsed = new URL(raw);
     const proto = parsed.protocol === "wss:" ? "https:" : "http:";
     return `${proto}//${parsed.host}`;
   } catch {
-    return "http://127.0.0.1:8765";
+    return "http://localhost:8765";
   }
+}
+
+function getStreamUrl(viewName = previewView) {
+  const base = getVisionHttpBase();
+  if (isViewerMode) {
+    const v = viewName === "warped" ? "warped" : "raw";
+    return `${base}/stream/viewer?view=${v}&t=${Date.now()}`;
+  }
+  return `${base}/stream/${viewName}?t=${Date.now()}`;
+}
+
+function renderCameraModeSwitch() {
+  document.body.classList.toggle("is-manual-mode", !cameraEnabled);
+  camModeBtns.forEach((btn) => {
+    const wantCam = btn.dataset.camModeBtn === "camera";
+    const active = wantCam === cameraEnabled;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+}
+
+function renderViewerModeState() {
+  if (!isViewerMode) return;
+  const isLiveNow = Boolean(socketConnected && viewerMatchLive);
+  const showCam = isLiveNow && cameraEnabled;
+  document.body.classList.toggle("is-viewer-idle", !isLiveNow);
+  document.body.classList.toggle("is-viewer-no-cam", isLiveNow && !cameraEnabled);
+  if (viewerIdleScreenEl) viewerIdleScreenEl.hidden = isLiveNow;
+  if (!showCam && camFullscreenOpen) closeCamFullscreen();
+}
+
+function renderViewerBadges() {
+  renderCameraModeSwitch();
+  renderViewerModeState();
+  const isLiveNow = isViewerMode ? Boolean(socketConnected && viewerMatchLive) : socketConnected;
+  if (viewerBadgeEl) {
+    viewerBadgeEl.hidden = !isViewerMode;
+    if (viewerBadgeTextEl) {
+      if (!isLiveNow) {
+        viewerBadgeTextEl.textContent = "KEIN SPIEL AKTIV";
+      } else {
+        viewerBadgeTextEl.textContent = cameraEnabled ? "LIVE ZUSCHAUER" : "LIVE · MANUELL";
+      }
+    }
+  }
+  if (viewerCountPillEl && viewerCountEl) {
+    viewerCountPillEl.hidden = viewerCount <= 0 || (isViewerMode && !isLiveNow);
+    viewerCountEl.textContent = String(viewerCount);
+  }
+  if (fsStatusEl) {
+    const vTxt = viewerCount > 0 ? ` · 👁️ ${viewerCount}` : "";
+    fsStatusEl.textContent = isLiveNow ? `LIVE${vTxt}` : "OFFLINE";
+  }
+}
+
+function setCameraEnabledMode(enabled) {
+  if (isViewerMode) return;
+  const next = Boolean(enabled);
+  if (next === cameraEnabled && (!socketConnected || !socket)) {
+    renderCameraModeSwitch();
+    return;
+  }
+  cameraEnabled = next;
+  if (!cameraEnabled) {
+    if (camFullscreenOpen) closeCamFullscreen();
+    if (previewOpen) {
+      previewOpen = false;
+      updatePreviewStream();
+    }
+    setVisionHealth("ok", "Manueller Modus (Online-Sync aktiv)");
+    showLiveToast("✍️ Manueller Modus aktiv – Spielmodus frei waehlbar, Punkte weiter online synchron!", "ok");
+  } else {
+    showLiveToast("📷 Kamera-Modus aktiv – automatische Erkennung laeuft!", "ok");
+  }
+  saveState();
+  renderCameraModeSwitch();
+  render();
+  if (socket && socketConnected && socket.readyState === WebSocket.OPEN) {
+    try {
+      socket.send(JSON.stringify({ action: "set_camera_enabled", enabled: cameraEnabled }));
+    } catch {
+      // Ignore transient send errors
+    }
+  }
+}
+
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function makeId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 function showLiveToast(message, tone = "ok") {
@@ -341,6 +508,7 @@ function getSharedMatchPayload() {
     nextTurnOrder,
     activePlayerId,
     foulMode,
+    cameraEnabled,
     snookerState,
     pool8State,
   };
@@ -349,37 +517,256 @@ function getSharedMatchPayload() {
 let serverRules = false;
 let matchVersion = 0;
 let lockedRack = null;
+let serverReview = "";
+let autoModeReport = null;
+let soundEnabled = true;
+let audioCtx = null;
+let lastCelebratedEventId = null;
+
+const BALL_PULSE_COLORS = {
+  red: "rgba(220, 42, 62, 0.65)",
+  yellow: "rgba(238, 198, 44, 0.70)",
+  green: "rgba(28, 178, 98, 0.68)",
+  brown: "rgba(196, 118, 52, 0.68)",
+  blue: "rgba(44, 128, 240, 0.68)",
+  pink: "rgba(240, 108, 172, 0.72)",
+  black: "rgba(255, 214, 78, 0.80)",
+  eight_8: "rgba(255, 214, 78, 0.85)",
+  white: "rgba(235, 58, 78, 0.72)",
+};
+
+const BALL_DELTA_BG = {
+  red: "linear-gradient(135deg, #d82438, #a31424)",
+  yellow: "linear-gradient(135deg, #d6a412, #a87b05)",
+  green: "linear-gradient(135deg, #169b54, #0c6e38)",
+  brown: "linear-gradient(135deg, #a6572a, #743919)",
+  blue: "linear-gradient(135deg, #2170e0, #134a9e)",
+  pink: "linear-gradient(135deg, #e05a9f, #b03273)",
+  black: "linear-gradient(135deg, #1a1f24, #3d4650)",
+};
+
+function ensureAudioContext() {
+  if (!soundEnabled) return null;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!audioCtx) audioCtx = new Ctx();
+  if (audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function playTone(ctx, freq, startOffset, duration, { type = "sine", gain = 0.14, endFreq = null } = {}) {
+  const now = ctx.currentTime + startOffset;
+  const osc = ctx.createOscillator();
+  const amp = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  if (endFreq) {
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+  }
+  amp.gain.setValueAtTime(0.0001, now);
+  amp.gain.linearRampToValueAtTime(gain, now + 0.014);
+  amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  osc.connect(amp);
+  amp.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+function playPotChime(points = 1, streakCount = 1) {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+  const idx = Math.min(scale.length - 1, Math.max(0, (streakCount - 1) + (points >= 5 ? 2 : 0)));
+  const base = scale[idx];
+  playTone(ctx, base, 0, 0.24, { type: "sine", gain: 0.20 });
+  playTone(ctx, base * 2, 0.015, 0.16, { type: "triangle", gain: 0.07 });
+  if (points >= 5) {
+    playTone(ctx, base * 1.25, 0.07, 0.26, { type: "sine", gain: 0.14 });
+  }
+}
+
+function playFoulBuzz() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  playTone(ctx, 215, 0, 0.16, { type: "triangle", gain: 0.20, endFreq: 185 });
+  playTone(ctx, 165, 0.15, 0.28, { type: "triangle", gain: 0.22, endFreq: 120 });
+}
+
+function playVictoryChord() {
+  // Clean warm celebratory chime chord for Black (+7) or 8-Ball rack win
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  [
+    [523.25, 0.0, 0.22],
+    [659.25, 0.07, 0.25],
+    [783.99, 0.14, 0.30],
+    [1046.5, 0.21, 0.52],
+  ].forEach(([f, t, d]) => {
+    playTone(ctx, f, t, d, { type: "sine", gain: 0.16 });
+    playTone(ctx, f * 2, t + 0.01, d * 0.6, { type: "triangle", gain: 0.04 });
+  });
+}
+
+function playMissTap() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  playTone(ctx, 180, 0, 0.08, { type: "sine", gain: 0.08, endFreq: 110 });
+}
+
+function renderSoundButton() {
+  if (!soundToggleBtn) return;
+  soundToggleBtn.classList.toggle("is-muted", !soundEnabled);
+  soundToggleBtn.setAttribute("aria-pressed", String(soundEnabled));
+  soundToggleBtn.textContent = soundEnabled ? "🔊 Ton" : "🔇 Stumm";
+}
+
+function triggerConfettiBurst(count = 22) {
+  if (!confettiLayerEl) return;
+  const palette = ["#ffd452", "#31d27c", "#ff5c7a", "#4ca3ff", "#ff9d42", "#ffffff"];
+  for (let i = 0; i < count; i += 1) {
+    const piece = document.createElement("span");
+    piece.className = "confetti-piece";
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+    const dist = 90 + Math.random() * 210;
+    const cx = Math.cos(angle) * dist;
+    const cy = 110 + Math.random() * 210;
+    const cr = (Math.random() > 0.5 ? 1 : -1) * (280 + Math.random() * 440);
+    piece.style.background = palette[i % palette.length];
+    piece.style.setProperty("--cx", `${Math.round(cx)}px`);
+    piece.style.setProperty("--cy", `${Math.round(cy)}px`);
+    piece.style.setProperty("--cr", `${Math.round(cr)}deg`);
+    piece.style.animationDelay = `${Math.round(Math.random() * 140)}ms`;
+    confettiLayerEl.append(piece);
+    setTimeout(() => piece.remove(), 1800);
+  }
+}
+
+function computeActiveBreak(playerId) {
+  let pts = 0;
+  let count = 0;
+  for (const ev of events) {
+    if (ev.gameMode && ev.gameMode !== gameMode) continue;
+    if (ev.playerId !== playerId || ev.type !== "pot") break;
+    count += 1;
+    pts += gameMode === "pyramid" ? 1 : (BALL_META[ev.ball]?.points ?? 1);
+  }
+  return { pts, count };
+}
+
+function createMiniBallEl(ballKey, { large = false, potted = false, offTable = false, label = "" } = {}) {
+  const el = document.createElement("span");
+  const isStripe = ballKey.startsWith("stripe_");
+  const isSolid = ballKey.startsWith("solid_");
+  el.className = `mini-ball${large ? " is-lg" : ""}${potted ? " is-potted" : ""}${offTable ? " is-off-table" : ""}`;
+  if (ballKey === "white" || ballKey === "pyramid_white") {
+    el.classList.add("is-white-cue");
+  } else if (isStripe) {
+    const info = STRIPE_BALLS.find((b) => b.key === ballKey);
+    el.classList.add("is-stripe");
+    if (info) {
+      el.style.borderColor = info.color;
+      el.textContent = info.num;
+    }
+  } else if (isSolid) {
+    const info = SOLID_BALLS.find((b) => b.key === ballKey);
+    if (info) {
+      el.style.background = info.color;
+      el.style.color = info.text;
+      el.textContent = info.num;
+    }
+  } else if (ballKey === "eight_8") {
+    el.classList.add("ball-black");
+    el.textContent = "8";
+  } else {
+    const meta = BALL_META[ballKey];
+    if (meta?.className) el.classList.add(meta.className);
+    if (label) el.textContent = label;
+  }
+  el.title = BALL_META[ballKey]?.label || ballKey;
+  return el;
+}
+
 const rackPanel = document.querySelector("[data-rack-panel]");
-const rackLock = document.querySelector("[data-rack-lock]");
-const respotConfirm = document.querySelector("[data-respot-confirm]");
-rackLock.addEventListener("click", () => sendCommand("lock_rack"));
-respotConfirm.addEventListener("click", () => sendCommand("respot_confirm"));
+const reviewResumeBtn = document.querySelector("[data-review-resume]");
+reviewResumeBtn?.addEventListener("click", () => {
+  if (cameraPaused) toggleCameraPause();
+});
 
 function renderRack() {
-  rackPanel.hidden = !serverRules || !socketConnected;
+  if (!rackPanel) return;
+  rackPanel.hidden = !serverRules || !socketConnected || (!cameraEnabled && !lockedRack && !serverReview);
   if (rackPanel.hidden) return;
-  rackLock.hidden = Boolean(lockedRack);
-  const pending = lockedRack?.pending || [];
-  respotConfirm.hidden = !pending.length;
-  const total = Object.values(lockedRack?.remaining || {}).reduce((a, b) => a + b, 0);
-  const red = gameMode === "snooker" && lockedRack ? " · " + lockedRack.remaining.red + " Rote" : "";
-  const names = pending.map(b => BALL_META[b]?.label || b).join(", ");
-  rackPanel.querySelector("[data-rack-info]").textContent = pending.length
-    ? "Bitte wieder einsetzen: " + names
-    : lockedRack ? "Bestand · " + total + (total === 1 ? " Kugel" : " Kugeln") + red
-    : "Live-Wertung wartet auf den Startbestand";
+  const infoEl = rackPanel.querySelector("[data-rack-info]");
+  const isReview = Boolean(serverReview);
+  rackPanel.classList.toggle("is-review-alert", isReview);
+  if (reviewResumeBtn) reviewResumeBtn.hidden = !(isReview || cameraPaused);
+
+  if (rackVisualEl) rackVisualEl.replaceChildren();
+
+  if (isReview) {
+    infoEl.textContent = `⚠️ ${serverReview} (unten manuell buchen oder weiter)`;
+    return;
+  }
+  if (lockedRack) {
+    const rem = lockedRack.remaining || {};
+    const total = Object.values(rem).reduce((a, b) => a + b, 0);
+    const offSet = new Set(lockedRack.offTable || []);
+    const offNames = [...offSet].map((b) => BALL_META[b]?.label || b);
+    const offNote = offNames.length ? ` · noch nicht aufgesetzt: ${offNames.join(", ")}` : "";
+    infoEl.textContent = `Aktiv · ${total} ${total === 1 ? "Kugel" : "Kugeln"} im Spiel${offNote}`;
+
+    if (rackVisualEl) {
+      if (gameMode === "snooker") {
+        const redCount = rem.red ?? 0;
+        const redPill = document.createElement("span");
+        redPill.className = "mini-ball-group";
+        redPill.append(createMiniBallEl("red", { potted: redCount === 0 }), `×${redCount}`);
+        rackVisualEl.append(redPill);
+        SNOOKER_COLORS.forEach((c) => {
+          const left = rem[c] ?? 0;
+          rackVisualEl.append(
+            createMiniBallEl(c, {
+              potted: left <= 0,
+              offTable: left > 0 && offSet.has(c),
+            })
+          );
+        });
+      } else if (gameMode === "8ball") {
+        [...SOLID_BALLS.map((b) => b.key), "eight_8", ...STRIPE_BALLS.map((b) => b.key)].forEach((k) => {
+          rackVisualEl.append(createMiniBallEl(k, { potted: (rem[k] ?? 0) <= 0 }));
+        });
+      } else {
+        const wCount = rem.pyramid_white ?? 0;
+        const wPill = document.createElement("span");
+        wPill.className = "mini-ball-group";
+        wPill.append(createMiniBallEl("pyramid_white", { potted: wCount === 0 }), `×${wCount}`);
+        rackVisualEl.append(wPill, createMiniBallEl("pyramid_cue", { potted: (rem.pyramid_cue ?? 0) <= 0 }));
+      }
+    }
+    return;
+  }
+  if (autoModeReport?.auto_detected) {
+    infoEl.textContent = "Auto-Erkennung · " + (autoModeReport.reason || "Spiel bereit");
+  } else {
+    infoEl.textContent =
+      autoModeReport?.reason || "Kein Spiel erkannt – Kugeln aufbauen oder Modus oben wählen";
+  }
 }
 
 function sendCommand(action, fields = {}) {
+  if (isViewerMode) return true;
   if (!serverRules || !socketConnected || socket?.readyState !== WebSocket.OPEN) return false;
   socket.send(JSON.stringify({ action, version: matchVersion, ...fields }));
   return true;
 }
 
 function pushMatchState({ resetRack = false } = {}) {
+  if (isViewerMode) return;
   if (!socket || !socketConnected || socket.readyState !== WebSocket.OPEN) return;
   const payload = getSharedMatchPayload();
-  if (lockedRack && !resetRack) {
+  if (lockedRack && !resetRack && cameraEnabled && !lockedRack.manual) {
     delete payload.events;
     delete payload.turnHistory;
     delete payload.snookerState;
@@ -404,6 +791,19 @@ function applyRemoteMatchState(msg) {
   if (msg.initial) serverRules = Boolean(msg.server_rules);
   matchVersion = msg.version;
   lockedRack = msg.state.rack || null;
+  if (typeof msg.review === "string") serverReview = msg.review;
+  if (msg.game_mode_report) autoModeReport = msg.game_mode_report;
+  if (typeof msg.camera_enabled === "boolean") {
+    cameraEnabled = msg.camera_enabled;
+  } else if (typeof msg.state?.cameraEnabled === "boolean") {
+    cameraEnabled = msg.state.cameraEnabled;
+  }
+  if (isViewerMode && typeof msg.match_live === "boolean") {
+    viewerMatchLive = msg.match_live;
+  }
+  if (typeof msg.viewer_count === "number") viewerCount = msg.viewer_count;
+  renderViewerBadges();
+  updatePreviewStream();
   if (msg.error) showLiveToast(msg.error, "warning");
   const st = msg.state;
   const serverHasData =
@@ -413,19 +813,29 @@ function applyRemoteMatchState(msg) {
 
   if (msg.initial && !serverHasData && !lockedRack) {
     renderRack();
-    if (players.length > 0 || events.length > 0) {
+    if (!isViewerMode && (players.length > 0 || events.length > 0)) {
       pushMatchState();
     }
+    if (isViewerMode) render();
     return;
   }
 
-  if (st.gameMode === "snooker" || st.gameMode === "8ball" || st.gameMode === "pyramid") {
-    gameMode = st.gameMode;
+  const prevTopEventId = events[0]?.id ?? null;
+  const prevEventCount = events.length;
+  const mode = lockedRack?.mode ?? st.gameMode;
+  if (mode === "snooker" || mode === "8ball" || mode === "pyramid") {
+    gameMode = mode;
   }
   if (Array.isArray(st.players)) players = st.players;
-  if (Array.isArray(st.events)) events = st.events;
+  if (Array.isArray(st.events)) {
+    events = st.events;
+    if (msg.initial) lastCelebratedEventId = events[0]?.id ?? null;
+  }
+  const eventsChanged = !msg.initial && (events[0]?.id !== prevTopEventId || events.length !== prevEventCount);
   if (Array.isArray(st.turnHistory)) turnHistory = st.turnHistory;
-  if (Array.isArray(st.displayOrder)) displayOrder = st.displayOrder;
+  if (Array.isArray(st.displayOrder) && !eventsChanged && !sortTimer) {
+    displayOrder = st.displayOrder;
+  }
   if (typeof st.nextPlayerId === "number") nextPlayerId = st.nextPlayerId;
   if (typeof st.nextTurnOrder === "number") nextTurnOrder = st.nextTurnOrder;
   if (st.foulMode === "easy" || st.foulMode === "hard") foulMode = st.foulMode;
@@ -443,10 +853,23 @@ function applyRemoteMatchState(msg) {
         : null;
 
   editingEventId = null;
+  if (msg.initial && gameMode !== "8ball" && players.length > 1) {
+    sortDisplayByScore();
+  }
   saveState();
   render();
+  if (eventsChanged && !msg.reset_rack && gameMode !== "8ball" && players.length > 1) {
+    scheduleSort();
+  }
   if (msg.reset_rack) {
-    showLiveToast("Neues Spiel gestartet – Punkte & Kamera-Rack zurueckgesetzt", "ok");
+    clearSortTimer();
+    sortStatusEl.hidden = true;
+    showLiveToast(
+      cameraEnabled
+        ? "Neues Spiel gestartet – Kamera erkennt Spielmodus automatisch …"
+        : "Neues Spiel gestartet (Manueller Modus)",
+      "ok"
+    );
   }
 }
 
@@ -464,11 +887,13 @@ function saveState() {
         nextTurnOrder,
         activePlayerId,
         foulMode,
+        cameraEnabled,
         snookerState,
         pool8State,
         sidebarCollapsed,
         previewOpen,
         previewView,
+        soundEnabled,
         userExplicitlyDisconnected,
         visionUrl: visionUrlInput ? visionUrlInput.value : getDefaultVisionWsUrl(),
       })
@@ -498,6 +923,7 @@ function loadState() {
     if (typeof saved.nextPlayerId === "number") nextPlayerId = saved.nextPlayerId;
     if (typeof saved.nextTurnOrder === "number") nextTurnOrder = saved.nextTurnOrder;
     if (saved.foulMode === "easy" || saved.foulMode === "hard") foulMode = saved.foulMode;
+    if (typeof saved.cameraEnabled === "boolean") cameraEnabled = saved.cameraEnabled;
     if (saved.snookerState && typeof saved.snookerState === "object") {
       snookerState = { ...defaultSnookerState(), ...saved.snookerState };
     }
@@ -507,6 +933,8 @@ function loadState() {
     if (typeof saved.sidebarCollapsed === "boolean") sidebarCollapsed = saved.sidebarCollapsed;
     if (typeof saved.previewOpen === "boolean") previewOpen = saved.previewOpen;
     if (saved.previewView === "warped" || saved.previewView === "raw") previewView = saved.previewView;
+    if (typeof saved.soundEnabled === "boolean") soundEnabled = saved.soundEnabled;
+    lastCelebratedEventId = events[0]?.id ?? null;
     if (typeof saved.userExplicitlyDisconnected === "boolean") {
       userExplicitlyDisconnected = saved.userExplicitlyDisconnected;
     }
@@ -536,9 +964,13 @@ function loadState() {
 // ---------- Game Mode Switching ----------
 
 function setGameMode(mode, { fromCamera = false, reason = "" } = {}) {
+  if (isViewerMode && !fromCamera) return;
   if (mode !== "snooker" && mode !== "8ball" && mode !== "pyramid") return;
-  if (!fromCamera && lockedRack && socketConnected && mode !== gameMode) {
-    showLiveToast("Vor dem Moduswechsel bitte ein neues Spiel starten", "warning");
+  const rackBlocksModeSwitch = Boolean(
+    lockedRack && socketConnected && mode !== lockedRack.mode && (cameraEnabled || events.length > 0)
+  );
+  if (rackBlocksModeSwitch) {
+    if (!fromCamera) showLiveToast("Vor dem Moduswechsel bitte ein neues Spiel starten", "warning");
     return;
   }
   const changed = gameMode !== mode;
@@ -603,9 +1035,9 @@ function sortDisplayByName() {
     .map((p) => p.id);
 }
 
-function sortDisplayByScore() {
+function getScoreSortedDisplayOrder() {
   const scores = computeScores();
-  displayOrder = [...players]
+  return [...players]
     .sort((a, b) => {
       const sa = scores.get(a.id) ?? 0;
       const sb = scores.get(b.id) ?? 0;
@@ -613,6 +1045,10 @@ function sortDisplayByScore() {
       return a.name.localeCompare(b.name, "de");
     })
     .map((p) => p.id);
+}
+
+function sortDisplayByScore() {
+  displayOrder = getScoreSortedDisplayOrder();
 }
 
 function clearSortTimer() {
@@ -630,6 +1066,17 @@ function updateSortStatus() {
 
 function scheduleSort() {
   if (gameMode === "8ball" || players.length <= 1) return;
+  syncDisplayOrderIds();
+  const nextOrder = getScoreSortedDisplayOrder();
+  const orderChanged =
+    nextOrder.length !== displayOrder.length ||
+    nextOrder.some((pid, idx) => pid !== displayOrder[idx]);
+  if (!orderChanged) {
+    clearSortTimer();
+    sortStatusEl.hidden = true;
+    sortStatusEl.textContent = "";
+    return;
+  }
   clearSortTimer();
   sortTargetTime = Date.now() + SORT_DELAY_MS;
   updateSortStatus();
@@ -638,6 +1085,8 @@ function scheduleSort() {
     if (Date.now() >= sortTargetTime) {
       clearSortTimer();
       sortDisplayByScore();
+      saveState();
+      pushMatchState();
       render();
       sortStatusEl.hidden = true;
       sortStatusEl.textContent = "";
@@ -1205,6 +1654,7 @@ function evaluatePyramidShot({ shooterId, turnId, pottedItems, source }) {
 // ---------- User Actions ----------
 
 function setActivePlayer(playerId) {
+  if (isViewerMode) return;
   if (!getPlayerById(playerId)) return;
   activePlayerId = playerId;
   saveState();
@@ -1213,6 +1663,7 @@ function setActivePlayer(playerId) {
 }
 
 function setActivePool8Team(teamIdx) {
+  if (isViewerMode) return;
   if (teamIdx !== 0 && teamIdx !== 1) return;
   pool8State.activeTeamIdx = teamIdx;
   saveState();
@@ -1221,6 +1672,7 @@ function setActivePool8Team(teamIdx) {
 }
 
 function advanceTurn(recordManual = false) {
+  ensureAudioContext();
   if (recordManual && sendCommand("manual_shot")) return;
   if (gameMode === "8ball") {
     const prevPool8 = deepClone(pool8State);
@@ -1267,6 +1719,7 @@ function advanceTurn(recordManual = false) {
 }
 
 function recordManualAction(playerId, type, ball) {
+  ensureAudioContext();
   const picked = gameMode === "pyramid" ? (type === "foul" ? null : "pyramid_white")
     : (type === "foul" ? "white" : ball);
   if (sendCommand("manual_shot", { shooter: playerId, ball: picked })) return;
@@ -1297,6 +1750,7 @@ function recordManualAction(playerId, type, ball) {
 }
 
 function recordManualPool8Ball(teamIdx, ballKey) {
+  ensureAudioContext();
   if (sendCommand("manual_shot", { shooter: teamIdx, ball: ballKey })) return;
   if (pool8State.winnerTeamIdx !== null) return;
   pool8State.activeTeamIdx = teamIdx;
@@ -1311,6 +1765,7 @@ function recordManualPool8Ball(teamIdx, ballKey) {
 }
 
 function undoLastTurn() {
+  if (isViewerMode) return;
   if (lockedRack && sendCommand("undo_turn")) return;
   if (turnHistory.length === 0 && events.length === 0) return;
 
@@ -1355,6 +1810,7 @@ function undoLastTurn() {
 }
 
 function setFoulMode(mode) {
+  if (isViewerMode) return;
   if (mode !== "easy" && mode !== "hard") return;
   foulMode = mode;
   if (gameMode !== "8ball") sortDisplayByScore();
@@ -1364,6 +1820,7 @@ function setFoulMode(mode) {
 }
 
 function addPlayer(name) {
+  if (isViewerMode) return;
   const id = nextPlayerId;
   nextPlayerId += 1;
   const player = { id, name, turnOrder: nextTurnOrder };
@@ -1383,6 +1840,7 @@ function addPlayer(name) {
 }
 
 function deletePlayer(id) {
+  if (isViewerMode) return;
   players = players.filter((p) => p.id !== id);
   events = events.filter((ev) => ev.playerId !== id || ev.gameMode === "8ball");
   displayOrder = displayOrder.filter((pid) => pid !== id);
@@ -1397,27 +1855,26 @@ function deletePlayer(id) {
 }
 
 function resetFrame() {
-  events = events.filter((ev) => ev.gameMode && ev.gameMode !== gameMode);
-  turnHistory = turnHistory.filter((th) => th.gameMode && th.gameMode !== gameMode);
+  if (isViewerMode) return;
+  events = [];
+  turnHistory = [];
   editingEventId = null;
+  lockedRack = null;
+  serverReview = "";
+  autoModeReport = null;
+  cameraPaused = false;
+  lastCelebratedEventId = null;
 
-  if (gameMode === "8ball") {
-    pool8State = defaultPool8State(pool8State.teams);
-  } else if (gameMode === "snooker") {
-    snookerState = defaultSnookerState();
-    const ordered = getOrderedTurnPlayers();
-    activePlayerId = ordered.length > 0 ? ordered[0].id : null;
-    sortDisplayByName();
-  } else {
-    const ordered = getOrderedTurnPlayers();
-    activePlayerId = ordered.length > 0 ? ordered[0].id : null;
-    sortDisplayByName();
-  }
+  pool8State = defaultPool8State(pool8State.teams);
+  snookerState = defaultSnookerState();
+  const ordered = getOrderedTurnPlayers();
+  activePlayerId = ordered.length > 0 ? ordered[0].id : null;
+  sortDisplayByName();
 
   saveState();
   pushMatchState({ resetRack: true });
   render();
-  showLiveToast("Neues Spiel gestartet – Punkte & Kamera-Rack zurueckgesetzt", "ok");
+  showLiveToast("Neues Spiel gestartet – Kamera erkennt Spielmodus automatisch …", "ok");
 }
 
 // ---------- Rendering ----------
@@ -1498,11 +1955,20 @@ function renderGameModeChrome() {
     }
   }
 
-  // In live play the rack panel handles all respots, including white.
+  // Helpful Snooker colored-ball respot reminder with glossy 3D ball icons (always non-blocking!)
   if (respotBannerEl) {
-    if (isSnooker && !(socketConnected && lockedRack) && snookerState.pendingRespots.length > 0) {
+    if (isSnooker && snookerState.pendingRespots.length > 0) {
       const names = snookerState.pendingRespots.map((b) => BALL_META[b]?.label || b).join(" & ");
-      respotTextEl.textContent = `♻️ Bitte ${names} wieder auf den Spot zuruecklegen! (Falls vergessen: einfach weiterspielen)`;
+      respotTextEl.replaceChildren();
+      const iconSpan = document.createElement("span");
+      iconSpan.textContent = "♻️";
+      respotTextEl.append(iconSpan);
+      snookerState.pendingRespots.forEach((b) => {
+        respotTextEl.append(createMiniBallEl(b, { large: true }));
+      });
+      const txt = document.createElement("span");
+      txt.textContent = `Bitte ${names} wieder auf den Spot zuruecklegen! (Falls vergessen: einfach weiterspielen)`;
+      respotTextEl.append(txt);
       respotBannerEl.hidden = false;
     } else {
       respotBannerEl.hidden = true;
@@ -1581,14 +2047,21 @@ function toggleCameraPause() {
 
 function renderTurnBanner() {
   renderPauseButton();
+  renderSoundButton();
   if (gameMode === "8ball") {
     turnBannerEl.hidden = false;
     if (turnEyebrowEl) turnEyebrowEl.textContent = "Am Tisch / Team dran";
     const activeTeam = pool8State.teams[pool8State.activeTeamIdx];
     activePlayerNameEl.textContent = activeTeam ? activeTeam.name : "Team 1";
+    if (turnBreakPillEl) {
+      const br = computeActiveBreak(pool8State.activeTeamIdx);
+      turnBreakPillEl.hidden = br.count < 2;
+      turnBreakPillEl.classList.toggle("is-hot", br.count >= 4);
+      turnBreakPillEl.textContent = `🔥 Serie: ${br.count}`;
+    }
     undoTurnBtn.disabled = turnHistory.length === 0 && events.length === 0;
     nextPlayerBtn.disabled = false;
-    nextPlayerBtn.textContent = "Naechstes Team →";
+    nextPlayerBtn.textContent = "Next →";
     return;
   }
 
@@ -1601,9 +2074,16 @@ function renderTurnBanner() {
   const active = getPlayerById(activePlayerId) || getOrderedTurnPlayers()[0];
   if (active && activePlayerId !== active.id) activePlayerId = active.id;
   activePlayerNameEl.textContent = active ? active.name : "—";
+  if (turnBreakPillEl) {
+    const br = active ? computeActiveBreak(active.id) : { pts: 0, count: 0 };
+    const show = gameMode === "snooker" ? br.pts >= 2 : br.count >= 2;
+    turnBreakPillEl.hidden = !show;
+    turnBreakPillEl.classList.toggle("is-hot", gameMode === "snooker" ? br.pts >= 15 : br.count >= 4);
+    turnBreakPillEl.textContent = gameMode === "snooker" ? `🔥 Break: ${br.pts}` : `🔥 Serie: ${br.count}`;
+  }
   undoTurnBtn.disabled = turnHistory.length === 0 && events.length === 0;
   nextPlayerBtn.disabled = players.length <= 1;
-  nextPlayerBtn.textContent = "Naechster →";
+  nextPlayerBtn.textContent = "Next →";
 }
 
 function renderPool8Board() {
@@ -1622,6 +2102,7 @@ function renderPool8Board() {
     const isWinner = pool8State.winnerTeamIdx === idx;
     const card = document.createElement("article");
     card.className = `pool8-team-card${isActive ? " is-active-turn" : ""}${isWinner ? " is-winner" : ""}`;
+    card.dataset.teamIdx = String(idx);
 
     const top = document.createElement("div");
     top.className = "pool8-team-top";
@@ -1640,6 +2121,13 @@ function renderPool8Board() {
       tag.textContent = "🏆 SIEGER";
       top.append(tag);
     } else if (isActive) {
+      const br = computeActiveBreak(idx);
+      if (br.count >= 2) {
+        const streak = document.createElement("span");
+        streak.className = `break-streak-pill${br.count >= 4 ? " is-hot" : ""}`;
+        streak.textContent = `🔥 Serie: ${br.count}`;
+        top.append(streak);
+      }
       const tag = document.createElement("span");
       tag.className = "pool8-turn-tag";
       tag.textContent = "● AM TISCH";
@@ -1738,6 +2226,7 @@ function renderPlayerCard(player, rankIndex, scoreValue) {
   const isActive = player.id === activePlayerId;
   const card = document.createElement("article");
   card.className = `player-card${isActive ? " is-active-turn" : ""}`;
+  card.dataset.playerId = String(player.id);
 
   const main = document.createElement("div");
   main.className = "player-main";
@@ -1763,6 +2252,13 @@ function renderPlayerCard(player, rankIndex, scoreValue) {
     badge.className = "active-turn-badge";
     badge.textContent = "● DRAN";
     rankRow.append(badge);
+    const br = computeActiveBreak(player.id);
+    if ((gameMode === "snooker" && br.pts >= 2) || (gameMode === "pyramid" && br.count >= 2)) {
+      const streak = document.createElement("span");
+      streak.className = `break-streak-pill${(gameMode === "snooker" ? br.pts >= 15 : br.count >= 4) ? " is-hot" : ""}`;
+      streak.textContent = gameMode === "snooker" ? `🔥 Break: ${br.pts}` : `🔥 Serie: ${br.count}`;
+      rankRow.append(streak);
+    }
   } else {
     const setTurnBtn = document.createElement("button");
     setTurnBtn.type = "button";
@@ -1935,9 +2431,8 @@ function renderEventLog() {
     });
     actions.append(removeBtn);
 
-    // A connected match is edited by undo + replay, never by deleting
-    // individual event rows and leaving the physical inventory unchanged.
-    if (socketConnected && lockedRack) actions.replaceChildren();
+    // A camera-locked match is edited by undo + replay; in Manual Mode inline log edits stay enabled!
+    if (socketConnected && lockedRack && cameraEnabled && !lockedRack.manual) actions.replaceChildren();
     topRow.append(left, actions);
 
     const metaRow = document.createElement("div");
@@ -2016,7 +2511,139 @@ function updateLimitState() {
   countEl.textContent = `${players.length}/${MAX_PLAYERS}`;
 }
 
+function maybeCelebrateNewEvent() {
+  const latest = events[0];
+  if (!latest || !latest.id || latest.id === lastCelebratedEventId) return;
+  lastCelebratedEventId = latest.id;
+
+  const is8Ball = (latest.gameMode || gameMode) === "8ball";
+  const targetCard = is8Ball
+    ? pool8TeamsEl?.querySelector(`[data-team-idx="${latest.playerId}"]`)
+    : listEl?.querySelector(`[data-player-id="${latest.playerId}"]`);
+
+  const ballKey = latest.ball || "";
+  const meta = BALL_META[ballKey];
+  const br = computeActiveBreak(latest.playerId);
+
+  if (latest.type === "pot") {
+    const isSnookerBlack = !is8Ball && ballKey === "black";
+    const isPool8Win = is8Ball && ballKey === "eight_8" && pool8State.winnerTeamIdx === latest.playerId;
+    const isBigBreak = gameMode === "snooker" && br.pts >= 15 && br.pts - (meta?.points ?? 1) < 15;
+
+    if (isSnookerBlack || isPool8Win || isBigBreak) {
+      playVictoryChord();
+      triggerConfettiBurst(20);
+    } else {
+      playPotChime(meta?.points ?? 1, br.count);
+    }
+
+    if (targetCard) {
+      const pulse = BALL_PULSE_COLORS[ballKey] || "rgba(49, 210, 124, 0.65)";
+      targetCard.style.setProperty("--pulse-color", pulse);
+      targetCard.classList.add("is-event-pulse");
+      const scoreVal = targetCard.querySelector(".score-value");
+      if (scoreVal) scoreVal.classList.add("is-score-pop");
+
+      const delta = document.createElement("span");
+      delta.className = `floating-delta${ballKey === "black" || ballKey === "eight_8" ? " is-black" : ""}`;
+      if (BALL_DELTA_BG[ballKey]) delta.style.setProperty("--delta-bg", BALL_DELTA_BG[ballKey]);
+      delta.textContent = is8Ball
+        ? `${meta?.label || ballKey}`
+        : `+${gameMode === "pyramid" ? 1 : (meta?.points ?? 1)} ${meta?.label || ""}`.trim();
+      targetCard.append(delta);
+      setTimeout(() => delta.remove(), 1450);
+    }
+  } else if (latest.type === "foul") {
+    playFoulBuzz();
+    if (targetCard) {
+      targetCard.style.setProperty("--pulse-color", BALL_PULSE_COLORS.white);
+      targetCard.classList.add("is-event-pulse");
+      const delta = document.createElement("span");
+      delta.className = "floating-delta is-foul";
+      delta.textContent = is8Ball ? "FOUL!" : `FOUL ${getFoulPenalty()}`;
+      targetCard.append(delta);
+      setTimeout(() => delta.remove(), 1450);
+    }
+  } else if (latest.type === "miss") {
+    playMissTap();
+  }
+}
+
+function renderFullscreenScorebug() {
+  if (!camFullscreenOpen || !fsScorebugEl) return;
+  fsScorebugEl.replaceChildren();
+  const modePill = document.createElement("span");
+  modePill.className = "fs-bug-mode";
+  modePill.textContent = gameMode === "8ball" ? "8-BALL" : gameMode === "pyramid" ? "PYRAMIDE" : "SNOOKER";
+  fsScorebugEl.append(modePill);
+
+  if (gameMode === "8ball") {
+    pool8State.teams.forEach((team, idx) => {
+      const chip = document.createElement("span");
+      const isAct = pool8State.activeTeamIdx === idx && pool8State.winnerTeamIdx === null;
+      chip.className = `fs-bug-player${isAct ? " is-active" : ""}`;
+      const left = team.group ? `${countPool8Remaining(team.group)} uebrig` : "offen";
+      chip.innerHTML = `${isAct ? "● " : ""}${escapeHtml(team.name)} <span class="fs-bug-score">${team.wins}</span> <span class="fs-bug-break">(${left})</span>`;
+      fsScorebugEl.append(chip);
+    });
+    return;
+  }
+
+  const scores = computeScores();
+  const ordered = displayOrder.map((pid) => getPlayerById(pid)).filter(Boolean);
+  const shown = ordered.slice(0, 3);
+  if (activePlayerId && !shown.some((p) => p.id === activePlayerId)) {
+    const act = getPlayerById(activePlayerId);
+    if (act) shown.push(act);
+  }
+  shown.forEach((p) => {
+    const isAct = p.id === activePlayerId;
+    const chip = document.createElement("span");
+    chip.className = `fs-bug-player${isAct ? " is-active" : ""}`;
+    const br = isAct ? computeActiveBreak(p.id) : { pts: 0, count: 0 };
+    const brHtml =
+      isAct && ((gameMode === "snooker" && br.pts >= 2) || (gameMode === "pyramid" && br.count >= 2))
+        ? ` <span class="fs-bug-break">🔥 ${gameMode === "snooker" ? br.pts : br.count}</span>`
+        : "";
+    chip.innerHTML = `${isAct ? "● " : ""}${escapeHtml(p.name)} <span class="fs-bug-score">${scores.get(p.id) ?? 0}</span>${brHtml}`;
+    fsScorebugEl.append(chip);
+  });
+  if (gameMode === "snooker") {
+    const target = getSnookerTargetInfo();
+    const tgtEl = document.createElement("span");
+    tgtEl.className = "fs-bug-break";
+    tgtEl.textContent = `· ${target.label}`;
+    fsScorebugEl.append(tgtEl);
+  }
+}
+
+function openCamFullscreen() {
+  if (!camFullscreenEl || !fsImgEl) return;
+  camFullscreenOpen = true;
+  camFullscreenEl.hidden = false;
+  fsImgEl.src = getStreamUrl(previewView);
+  if (fsViewToggleBtn) {
+    fsViewToggleBtn.textContent = previewView === "warped" ? "Kamerabild" : "Draufsicht";
+  }
+  renderViewerBadges();
+  renderFullscreenScorebug();
+  if (camFullscreenEl.requestFullscreen) {
+    camFullscreenEl.requestFullscreen().catch(() => {});
+  }
+}
+
+function closeCamFullscreen() {
+  if (!camFullscreenEl) return;
+  camFullscreenOpen = false;
+  camFullscreenEl.hidden = true;
+  if (fsImgEl) fsImgEl.removeAttribute("src");
+  if (document.fullscreenElement === camFullscreenEl && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  }
+}
+
 function render() {
+  renderViewerBadges();
   renderRack();
   renderGameModeChrome();
   renderModeControls();
@@ -2026,6 +2653,12 @@ function render() {
     renderPool8Board();
   } else {
     syncDisplayOrderIds();
+    // FLIP animation: measure previous vertical positions before DOM reorder
+    const prevTops = new Map();
+    listEl.querySelectorAll("[data-player-id]").forEach((el) => {
+      prevTops.set(el.dataset.playerId, el.getBoundingClientRect().top);
+    });
+
     const scores = computeScores();
     listEl.replaceChildren();
     displayOrder.forEach((pid, index) => {
@@ -2033,11 +2666,37 @@ function render() {
       if (!player) return;
       listEl.append(renderPlayerCard(player, index, scores.get(pid) ?? 0));
     });
+
+    if (prevTops.size > 0) {
+      listEl.querySelectorAll("[data-player-id]").forEach((el) => {
+        const oldTop = prevTops.get(el.dataset.playerId);
+        if (oldTop === undefined) return;
+        const newTop = el.getBoundingClientRect().top;
+        const dy = oldTop - newTop;
+        if (Math.abs(dy) > 2) {
+          el.style.transition = "none";
+          el.style.transform = `translateY(${dy}px)`;
+          if (dy > 6) el.classList.add("is-overtaking");
+          requestAnimationFrame(() => {
+            el.style.transition = "transform 460ms cubic-bezier(0.22, 1, 0.36, 1)";
+            el.style.transform = "translateY(0)";
+          });
+          setTimeout(() => {
+            el.style.transition = "";
+            el.style.transform = "";
+            el.classList.remove("is-overtaking");
+          }, 560);
+        }
+      });
+    }
+
     emptyStateEl.hidden = players.length > 0;
     updateLimitState();
   }
 
   renderEventLog();
+  renderFullscreenScorebug();
+  maybeCelebrateNewEvent();
 }
 
 // ---------- Vision WebSocket Sync ----------
@@ -2070,6 +2729,26 @@ function updateSyncUi() {
 }
 
 async function fetchVisionDetectorInfo() {
+  if (isViewerMode) {
+    const base = getViewerHttpBase();
+    if (!base) return;
+    try {
+      const res = await fetch(`${base}/api/viewer/state`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (typeof data?.viewers === "number") viewerCount = data.viewers;
+      if (typeof data?.match_live === "boolean") viewerMatchLive = data.match_live;
+      if (typeof data?.camera_enabled === "boolean") cameraEnabled = data.camera_enabled;
+      if (data?.game_mode) autoModeReport = data.game_mode;
+      if (typeof data?.paused === "boolean") cameraPaused = data.paused;
+      renderViewerBadges();
+      updatePreviewStream();
+      renderRack();
+    } catch {
+      // Offline in viewer mode
+    }
+    return;
+  }
   try {
     const res = await fetch(`${getVisionHttpBase()}/api/state`);
     if (!res.ok) return;
@@ -2083,6 +2762,14 @@ async function fetchVisionDetectorInfo() {
       cameraPaused = data.paused;
       renderPauseButton();
     }
+    if (data?.game_mode) {
+      autoModeReport = data.game_mode;
+      renderRack();
+    }
+    if (typeof data?.review === "string") {
+      serverReview = data.review;
+      renderRack();
+    }
     updateSyncUi();
   } catch {
     // Ignore optional metadata errors
@@ -2092,6 +2779,33 @@ async function fetchVisionDetectorInfo() {
 function handleVisionEvent(msg) {
   if (!msg || !msg.type || msg.type === "pong") return;
 
+  if (msg.type === "viewer_count" && typeof msg.count === "number") {
+    viewerCount = msg.count;
+    renderViewerBadges();
+    return;
+  }
+
+  if (msg.type === "live_status") {
+    if (isViewerMode) {
+      viewerMatchLive = Boolean(msg.match_live);
+      if (typeof msg.camera_enabled === "boolean") cameraEnabled = msg.camera_enabled;
+      if (typeof msg.viewer_count === "number") viewerCount = msg.viewer_count;
+      setVisionHealth(
+        viewerMatchLive ? "ok" : "idle",
+        viewerMatchLive
+          ? cameraEnabled
+            ? "Live verbunden (Nur Ansicht)"
+            : "Live verbunden (Manuell · ohne Kamera)"
+          : "Aktuell laeuft kein Spiel"
+      );
+      renderViewerBadges();
+      updatePreviewStream();
+    }
+    return;
+  }
+
+  if (msg.type === "viewer_rejected") return;
+
   if (msg.type === "match_state") {
     applyRemoteMatchState(msg);
     return;
@@ -2100,23 +2814,34 @@ function handleVisionEvent(msg) {
   if (msg.type === "pause_state") {
     if (msg.is_foul) shotIndicatorEl.hidden = true;
     cameraPaused = Boolean(msg.is_foul);
+    if (!cameraPaused) serverReview = "";
     renderPauseButton();
+    renderRack();
     return;
   }
 
   if (msg.type === "game_mode" && msg.game_mode) {
+    autoModeReport = { selected: "auto", active: msg.game_mode, auto_detected: true, reason: msg.message || "" };
     setGameMode(msg.game_mode, { fromCamera: true, reason: msg.message || "" });
     fetchVisionDetectorInfo();
     return;
   }
 
   if (msg.type === "health" && msg.health) {
-    setVisionHealth(msg.health.level || "ok", msg.health.message || "Kamera aktiv");
+    if (!isViewerMode && !cameraEnabled) {
+      setVisionHealth("ok", "Manueller Modus (Online-Sync aktiv)");
+    } else {
+      setVisionHealth(msg.health.level || "ok", msg.health.message || "Kamera aktiv");
+    }
     return;
   }
 
   if (msg.type === "status" && msg.message) {
     visionHintEl.textContent = msg.message;
+    if (!lockedRack && msg.message.includes("Kein Spiel erkannt")) {
+      autoModeReport = { selected: "auto", active: gameMode, auto_detected: false, reason: msg.message };
+      renderRack();
+    }
     return;
   }
 
@@ -2138,8 +2863,43 @@ function stopPingTimer() {
   }
 }
 
+async function resolveViewerEndpointAndConnect(silent = false) {
+  clearTimeout(endpointPollTimer);
+  const explicit = getExplicitViewerHttpBase();
+  if (explicit) {
+    resolvedViewerBase = explicit;
+    connectVisionSocket(silent);
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/live-endpoint", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.online && typeof data?.url === "string" && data.url.startsWith("https://")) {
+        resolvedViewerBase = data.url.replace(/\/+$/, "");
+        connectVisionSocket(silent);
+        return;
+      }
+    }
+  } catch {
+    // Endpoint offline or unreachable
+  }
+
+  resolvedViewerBase = null;
+  socketConnected = false;
+  viewerMatchLive = false;
+  setVisionHealth("idle", "Aktuell laeuft kein Spiel");
+  renderViewerBadges();
+  updatePreviewStream();
+  if (shouldAutoReconnect) {
+    endpointPollTimer = setTimeout(() => resolveViewerEndpointAndConnect(true), 6000);
+  }
+}
+
 function connectVisionSocket(silent = false) {
   clearTimeout(reconnectTimer);
+  clearTimeout(endpointPollTimer);
   stopPingTimer();
   if (socket) {
     try {
@@ -2150,8 +2910,14 @@ function connectVisionSocket(silent = false) {
     socket = null;
   }
 
-  const url = (visionUrlInput?.value || getDefaultVisionWsUrl()).trim();
-  saveState();
+  const url = isViewerMode
+    ? getDefaultVisionWsUrl()
+    : (visionUrlInput?.value || getDefaultVisionWsUrl()).trim();
+  if (isViewerMode && !url) {
+    resolveViewerEndpointAndConnect(silent);
+    return;
+  }
+  if (!isViewerMode) saveState();
 
   try {
     socket = new WebSocket(url);
@@ -2160,12 +2926,17 @@ function connectVisionSocket(silent = false) {
     return;
   }
 
-  if (!silent) setVisionHealth("warning", "Verbinde mit Vision-Tracker …");
+  if (!silent) setVisionHealth("warning", isViewerMode ? "Pruefe Live-Status …" : "Verbinde mit Vision-Tracker …");
   updateSyncUi();
 
   socket.addEventListener("open", () => {
     socketConnected = true;
-    setVisionHealth("ok", "Kamera-Sync verbunden");
+    if (!isViewerMode && !cameraEnabled) {
+      setVisionHealth("ok", "Manueller Modus (Online-Sync aktiv)");
+    } else {
+      setVisionHealth("ok", isViewerMode ? "Verbunden (Nur Ansicht)" : "Kamera-Sync verbunden");
+    }
+    renderViewerBadges();
     updateSyncUi();
     fetchVisionDetectorInfo();
     if (previewOpen) updatePreviewStream();
@@ -2193,18 +2964,37 @@ function connectVisionSocket(silent = false) {
 
   socket.addEventListener("close", () => {
     socketConnected = false;
+    if (isViewerMode) viewerMatchLive = false;
     stopPingTimer();
     shotIndicatorEl.hidden = true;
+    renderViewerBadges();
     updateSyncUi();
+    if (isViewerMode && previewOpen) updatePreviewStream();
     if (shouldAutoReconnect) {
-      if (!silent) setVisionHealth("warning", "Verbindung getrennt – verbinde neu …");
-      reconnectTimer = setTimeout(() => connectVisionSocket(silent), 2500);
+      if (!silent) {
+        setVisionHealth(
+          isViewerMode ? "idle" : "warning",
+          isViewerMode ? "Aktuell laeuft kein Spiel" : "Verbindung getrennt – verbinde neu …"
+        );
+      }
+      if (isViewerMode) {
+        reconnectTimer = setTimeout(() => resolveViewerEndpointAndConnect(true), 5000);
+      } else {
+        reconnectTimer = setTimeout(() => connectVisionSocket(silent), 2500);
+      }
     }
   });
 
   socket.addEventListener("error", () => {
     socketConnected = false;
-    if (!silent) setVisionHealth("error", "Vision-Server nicht erreichbar");
+    if (isViewerMode) viewerMatchLive = false;
+    renderViewerBadges();
+    if (!silent) {
+      setVisionHealth(
+        isViewerMode ? "idle" : "error",
+        isViewerMode ? "Aktuell laeuft kein Spiel" : "Vision-Server nicht erreichbar"
+      );
+    }
   });
 }
 
@@ -2229,24 +3019,36 @@ function disconnectVisionSocket() {
 
 function updatePreviewStream() {
   if (!previewBodyEl || !previewImgEl || !previewToggleBtn) return;
+  const allowCameraStream = cameraEnabled && (!isViewerMode || (socketConnected && viewerMatchLive));
   previewBodyEl.hidden = !previewOpen;
   previewToggleBtn.textContent = previewOpen ? "Ausblenden" : "Einblenden";
   previewToggleBtn.setAttribute("aria-expanded", String(previewOpen));
   if (previewViewToggleBtn) {
-    previewViewToggleBtn.hidden = !previewOpen;
+    previewViewToggleBtn.hidden = !previewOpen || !allowCameraStream;
     previewViewToggleBtn.textContent = previewView === "warped" ? "Kamerabild" : "Draufsicht";
   }
+  if (previewFullscreenBtn) {
+    previewFullscreenBtn.hidden = !previewOpen || !allowCameraStream;
+  }
 
-  if (previewOpen) {
-    const base = getVisionHttpBase();
-    previewImgEl.src = `${base}/stream/${previewView}?t=${Date.now()}`;
+  const showOffline = isViewerMode && !allowCameraStream;
+  if (previewOfflineEl) previewOfflineEl.hidden = !showOffline;
+
+  if (previewOpen && allowCameraStream) {
+    const streamUrl = getStreamUrl(previewView);
+    previewImgEl.hidden = false;
+    previewImgEl.src = streamUrl;
+    if (camFullscreenOpen && fsImgEl) {
+      fsImgEl.src = streamUrl;
+    }
     if (previewCaptionEl) {
       previewCaptionEl.textContent =
         previewView === "warped"
-          ? "2D-Draufsicht mit Kugelerkennung & Taschen"
-          : "Live-Kamerabild (Tisch-Crop)";
+          ? "2D-Draufsicht mit Kugelerkennung & Taschen (Klick = Vollbild)"
+          : "Live-Kamerabild (Tisch-Crop · Klick = Vollbild)";
     }
   } else {
+    previewImgEl.hidden = showOffline;
     previewImgEl.removeAttribute("src");
   }
 }
@@ -2278,6 +3080,10 @@ gameModeBtns.forEach((btn) => {
   btn.addEventListener("click", () => setGameMode(btn.dataset.gameModeBtn));
 });
 
+camModeBtns.forEach((btn) => {
+  btn.addEventListener("click", () => setCameraEnabledMode(btn.dataset.camModeBtn === "camera"));
+});
+
 teamNameInputs.forEach((inp) => {
   inp.addEventListener("change", () => {
     const idx = Number(inp.dataset.teamNameInput);
@@ -2293,8 +3099,12 @@ teamNameInputs.forEach((inp) => {
 });
 
 respotDismissBtn?.addEventListener("click", () => {
-  if (lockedRack && socketConnected) return;
   snookerState.pendingRespots = [];
+  if (lockedRack && socketConnected) {
+    sendCommand("respot_confirm");
+    render();
+    return;
+  }
   saveState();
   pushMatchState();
   render();
@@ -2315,7 +3125,7 @@ snookerTargetPillEl?.addEventListener("click", () => {
 winnerNextBtn?.addEventListener("click", resetFrame);
 
 pool8SeriesScoreEl?.addEventListener("click", () => {
-  if (gameMode !== "8ball") return;
+  if (isViewerMode || gameMode !== "8ball") return;
   const [t1, t2] = pool8State.teams;
   if (t1.wins === 0 && t2.wins === 0) return;
   t1.wins = 0;
@@ -2342,6 +3152,15 @@ modeButtons.forEach((btn) => {
 });
 
 pauseCameraBtn?.addEventListener("click", toggleCameraPause);
+soundToggleBtn?.addEventListener("click", () => {
+  soundEnabled = !soundEnabled;
+  saveState();
+  renderSoundButton();
+  if (soundEnabled) playPotChime(5, 2);
+});
+window.addEventListener("pointerdown", () => {
+  ensureAudioContext();
+}, { passive: true });
 undoTurnBtn.addEventListener("click", undoLastTurn);
 nextPlayerBtn.addEventListener("click", () => advanceTurn(true));
 resetMatchBtn.addEventListener("click", resetFrame);
@@ -2365,11 +3184,37 @@ previewToggleBtn?.addEventListener("click", () => {
 
 previewViewToggleBtn?.addEventListener("click", () => {
   previewView = previewView === "warped" ? "raw" : "warped";
-  saveState();
+  if (!isViewerMode) saveState();
   updatePreviewStream();
+  if (fsViewToggleBtn) {
+    fsViewToggleBtn.textContent = previewView === "warped" ? "Kamerabild" : "Draufsicht";
+  }
+});
+
+previewFullscreenBtn?.addEventListener("click", openCamFullscreen);
+previewFrameEl?.addEventListener("click", () => {
+  if (previewOpen && cameraEnabled && (!isViewerMode || (socketConnected && viewerMatchLive))) {
+    openCamFullscreen();
+  }
+});
+fsCloseBtn?.addEventListener("click", closeCamFullscreen);
+fsViewToggleBtn?.addEventListener("click", () => {
+  previewView = previewView === "warped" ? "raw" : "warped";
+  if (!isViewerMode) saveState();
+  updatePreviewStream();
+  fsViewToggleBtn.textContent = previewView === "warped" ? "Kamerabild" : "Draufsicht";
+});
+document.addEventListener("fullscreenchange", () => {
+  if (camFullscreenOpen && !document.fullscreenElement && camFullscreenEl && !camFullscreenEl.hidden) {
+    closeCamFullscreen();
+  }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && camFullscreenOpen) closeCamFullscreen();
 });
 
 previewAutoDetectBtn?.addEventListener("click", async () => {
+  if (isViewerMode) return;
   const base = getVisionHttpBase();
   try {
     const res = await fetch(`${base}/api/auto-detect`, { method: "POST" });
@@ -2381,13 +3226,29 @@ previewAutoDetectBtn?.addEventListener("click", async () => {
 });
 
 // Initialize
-loadState();
-setSidebarCollapsed(sidebarCollapsed);
-render();
-updateSyncUi();
-updatePreviewStream();
-
-if (isLocalEnvironment() && !userExplicitlyDisconnected) {
+if (isViewerMode) {
+  document.body.classList.add("is-viewer-mode", "is-viewer-idle");
+  previewOpen = true;
+  if (logSubtitleEl) logSubtitleEl.textContent = "Live-Spielverlauf direkt vom Tisch (Zuschauer-Ansicht).";
+  if (headerLeadEl) {
+    headerLeadEl.textContent = "Live-Zuschaueransicht direkt aus dem Wohnzimmer – Punktestand, Break & Kamera in Echtzeit.";
+  }
+  renderViewerBadges();
+  render();
+  updateSyncUi();
+  updatePreviewStream();
   shouldAutoReconnect = true;
-  connectVisionSocket(true);
+  resolveViewerEndpointAndConnect(false);
+} else {
+  loadState();
+  setSidebarCollapsed(sidebarCollapsed);
+  renderViewerBadges();
+  render();
+  updateSyncUi();
+  updatePreviewStream();
+
+  if (isLocalEnvironment() && !userExplicitlyDisconnected) {
+    shouldAutoReconnect = true;
+    connectVisionSocket(true);
+  }
 }

@@ -20,3 +20,6 @@ pnpm-debug.log*
 
 # Local Netlify folder
 .netlify
+
+# Local custom sound clips (kept strictly local)
+public/sounds/

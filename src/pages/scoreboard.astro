@@ -46,11 +46,55 @@ import "../styles/global.css";
           </a>
         </div>
         <div class="nav-right">
+          <div class="cam-mode-switch" data-cam-mode-switch role="group" aria-label="Kamera- oder manueller Modus">
+            <button
+              type="button"
+              class="cm-pill is-active"
+              data-cam-mode-btn="camera"
+              aria-pressed="true"
+              title="Kamera erkennt Kugeln & Stoesse automatisch (manuelle Korrektur jederzeit moeglich)"
+            >
+              📷 Mit Kamera
+            </button>
+            <button
+              type="button"
+              class="cm-pill"
+              data-cam-mode-btn="manual"
+              aria-pressed="false"
+              title="Ohne Kamera spielen – alles manuell eintragen, Spielmodus frei waehlen, trotzdem live online synchronisiert"
+            >
+              ✍️ Manuell
+            </button>
+          </div>
           <div class="game-mode-nav" role="group" aria-label="Aktiver Spielmodus">
             <button type="button" class="gm-pill is-active" data-game-mode-btn="snooker">Snooker</button>
             <button type="button" class="gm-pill" data-game-mode-btn="8ball">8-Ball</button>
             <button type="button" class="gm-pill" data-game-mode-btn="pyramid">Pyramide</button>
           </div>
+          <button
+            type="button"
+            class="new-game-nav-btn"
+            data-reset-match
+            title="Neues Spiel / neuen Frame starten und Spielmodus automatisch am Tisch erkennen"
+          >
+            ↻ Neues Spiel
+          </button>
+          <span class="viewer-mode-pill" data-viewer-badge hidden>
+            <span class="viewer-live-dot" aria-hidden="true"></span>
+            <span data-viewer-badge-text>LIVE ZUSCHAUER</span>
+          </span>
+          <span class="viewer-count-pill" data-viewer-count-pill hidden title="Aktive Online-Zuschauer">
+            👁️ <strong data-viewer-count>0</strong>
+          </span>
+          <button
+            type="button"
+            class="sound-toggle-pill"
+            data-sound-toggle
+            aria-pressed="true"
+            title="TV-Soundeffekte (Pling, Foul, Akkord) an- oder ausschalten"
+          >
+            🔊 Ton
+          </button>
           <button
             type="button"
             class="quick-mode-pill"
@@ -78,6 +122,21 @@ import "../styles/global.css";
             oder manuell buchen, jederzeit korrigieren.
           </p>
         </header>
+
+        <!-- Online Spectator Idle / No Active Match Screen -->
+        <section class="viewer-idle-screen" data-viewer-idle-screen hidden aria-live="polite">
+          <div class="viewer-idle-card">
+            <div class="viewer-idle-icon" aria-hidden="true">🎱</div>
+            <h2 data-viewer-idle-title>Aktuell laeuft kein Spiel</h2>
+            <p data-viewer-idle-text>
+              Sobald im Wohnzimmer gespielt wird (mit Kamera oder manuell), erscheint hier automatisch das Live-Scoreboard.
+            </p>
+            <div class="viewer-idle-pulse">
+              <span class="idle-dot" aria-hidden="true"></span>
+              <span data-viewer-idle-sub>Warte auf Spielstart – aktualisiert automatisch …</span>
+            </div>
+          </div>
+        </section>
 
         <section class="scoreboard-layout" data-scoreboard-layout data-sidebar-collapsed="false" aria-label="Billard Scoreboard">
           <!-- LEFT: Collapsible Controls, Mode Switch & Camera Sync -->
@@ -218,6 +277,9 @@ import "../styles/global.css";
               </div>
             </div>
 
+            <!-- Subtle Confetti Layer (Black / 8-Ball Win) -->
+            <div class="confetti-layer" data-confetti-layer aria-hidden="true"></div>
+
             <!-- Live Camera Event Toast -->
             <div class="live-toast" data-live-toast hidden aria-live="polite"></div>
 
@@ -240,17 +302,22 @@ import "../styles/global.css";
               </button>
             </div>
 
-            <div class="turn-banner" data-rack-panel hidden>
-              <span class="turn-info" data-rack-info aria-live="polite"></span>
-              <button type="button" class="turn-btn" data-rack-lock>Startbestand bestätigen</button>
-              <button type="button" class="turn-btn" data-respot-confirm hidden>Wieder aufgesetzt</button>
+            <div class="turn-banner rack-status-bar" data-rack-panel hidden>
+              <div class="rack-status-left">
+                <span class="turn-info" data-rack-info aria-live="polite"></span>
+                <div class="rack-ball-tray" data-rack-visual></div>
+              </div>
+              <button type="button" class="turn-btn rack-resume-btn" data-review-resume hidden>▶ Ignorieren &amp; Weiter</button>
             </div>
 
             <!-- Active Player / Team Turn Bar -->
             <div class="turn-banner" data-turn-banner hidden>
               <div class="turn-info">
                 <span class="turn-eyebrow" data-turn-eyebrow>Am Tisch / Dran</span>
-                <strong class="turn-player-name" data-active-player-name>—</strong>
+                <div class="turn-player-row">
+                  <strong class="turn-player-name" data-active-player-name>—</strong>
+                  <span class="break-streak-pill" data-turn-break-pill hidden>🔥 Break: 0</span>
+                </div>
                 <span class="turn-shot-status" data-shot-indicator hidden>Stoss laeuft …</span>
               </div>
               <div class="turn-actions">
@@ -278,7 +345,7 @@ import "../styles/global.css";
                   data-next-player
                   title="Zum naechsten Spieler / Team wechseln"
                 >
-                  Naechster →
+                  Next →
                 </button>
               </div>
             </div>
@@ -315,6 +382,15 @@ import "../styles/global.css";
                   <button
                     type="button"
                     class="log-clear-btn"
+                    data-preview-fullscreen
+                    hidden
+                    title="Live-Kamera im Vollbild mit TV-Punktestand oeffnen"
+                  >
+                    ⛶ Vollbild
+                  </button>
+                  <button
+                    type="button"
+                    class="log-clear-btn"
                     data-preview-view-toggle
                     hidden
                     title="Zwischen Draufsicht und Rohbild wechseln"
@@ -332,8 +408,12 @@ import "../styles/global.css";
                 </div>
               </div>
               <div class="preview-body" data-preview-body hidden>
-                <div class="preview-frame">
-                  <img data-preview-img alt="Live Snooker Debug-Ansicht mit Kugelerkennung" />
+                <div class="preview-frame" data-preview-frame title="Klicken fuer Vollbild">
+                  <img data-preview-img alt="Live Snooker Broadcast-Ansicht mit Kugelerkennung" />
+                  <div class="preview-offline-card" data-preview-offline hidden>
+                    <strong>⚫ Aktuell kein Live-Match</strong>
+                    <span>Sobald im Wohnzimmer gespielt wird, startet der Live-Stream hier automatisch.</span>
+                  </div>
                 </div>
                 <div class="preview-footer">
                   <span class="mini-hint" data-preview-caption>Erkennungs-Overlay live vom Vision-Server</span>
@@ -351,17 +431,9 @@ import "../styles/global.css";
                   <p class="table-label">Event Log</p>
                   <h2>Verlauf</h2>
                 </div>
-                <button
-                  type="button"
-                  class="log-clear-btn"
-                  data-reset-match
-                  title="Alle Punkte und Verlauf loeschen (Spieler bleiben)"
-                >
-                  Neuer Frame
-                </button>
               </div>
 
-              <p class="log-subtitle">
+              <p class="log-subtitle" data-log-subtitle>
                 Wann wer welche Kugel in welche Tasche gelocht hat – klicke auf ✎ zum Korrigieren.
               </p>
 
@@ -373,6 +445,22 @@ import "../styles/global.css";
           </aside>
         </section>
       </main>
+    </div>
+
+    <!-- Fullscreen Live Camera Cinema Stage (Desktop + Mobile + TV Score-Bug) -->
+    <div class="cam-fullscreen" data-cam-fullscreen hidden role="dialog" aria-modal="true" aria-label="Live-Kamera Vollbild">
+      <img class="cam-fullscreen-img" data-fs-img alt="Live Snooker Vollbild-Kamera" />
+      <div class="cam-fs-topbar">
+        <span class="cam-fs-live-badge">
+          <span class="viewer-live-dot" aria-hidden="true"></span>
+          <span data-fs-status>LIVE</span>
+        </span>
+        <div class="cam-fs-actions">
+          <button type="button" class="cam-fs-btn" data-fs-view-toggle>Draufsicht</button>
+          <button type="button" class="cam-fs-btn is-close" data-fs-close>✕ Schliessen</button>
+        </div>
+      </div>
+      <div class="cam-fs-scorebug" data-fs-scorebug></div>
     </div>
 
     <script>
