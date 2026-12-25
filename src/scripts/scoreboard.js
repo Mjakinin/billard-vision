@@ -1197,24 +1197,50 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
   }
 
   if (foulReason) {
-    const first = pottedItems[0];
+    const whiteScratchWithValid =
+      hasWhite &&
+      ((snookerState.expected === "red" && redsPotted.length > 0 && colorsPotted.length === 0) ||
+        (snookerState.expected === "color" && colorsPotted.length === 1 && redsPotted.length === 0));
+
+    if (whiteScratchWithValid) {
+      pottedItems
+        .filter((it) => it.ball !== "white")
+        .forEach((item) => {
+          events.unshift({
+            id: item.event_id || makeId("ev"),
+            turnId,
+            gameMode: "snooker",
+            playerId: shooterId,
+            type: "pot",
+            ball: item.ball,
+            pocket: item.pocket || null,
+            pocketLabel: item.pocketLabel || null,
+            source,
+            timestamp: item.timestamp || new Date().toISOString(),
+          });
+        });
+    }
+
+    const whiteItem = pottedItems.find((it) => it.ball === "white") || pottedItems[0];
     events.unshift({
-      id: first.event_id || makeId("ev"),
+      id: whiteItem.event_id || makeId("ev"),
       turnId,
       gameMode: "snooker",
       playerId: shooterId,
       type: "foul",
-      ball: hasWhite ? "white" : first.ball,
-      pocket: first.pocket || null,
-      pocketLabel: first.pocketLabel || null,
+      ball: hasWhite ? "white" : whiteItem.ball,
+      pocket: whiteItem.pocket || null,
+      pocketLabel: whiteItem.pocketLabel || null,
       note: foulReason,
       source,
-      timestamp: first.timestamp || new Date().toISOString(),
+      timestamp: whiteItem.timestamp || new Date().toISOString(),
     });
 
-    // If a colored ball fell illegally while reds remain, remind players to respot it!
-    if (colorsPotted.length > 0) {
-      snookerState.pendingRespots = [...new Set(colorsPotted.map((c) => c.ball))];
+    // Remind players to respot White and/or any potted colored ball!
+    const respots = [...new Set(colorsPotted.map((c) => c.ball))];
+    if (hasWhite && !respots.includes("white")) respots.unshift("white");
+    if (respots.length > 0) {
+      snookerState.pendingRespots = respots;
     }
 
     snookerState.expected = snookerState.redsRemaining > 0 ? "red" : "endgame";
@@ -1230,10 +1256,21 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
     });
 
     const nextP = getPlayerById(activePlayerId);
-    showLiveToast(
-      `Foul (${getFoulPenalty()}): ${shooterName} · ${foulReason}${switchTurn && nextP ? " → " + nextP.name : ""}`,
-      "danger"
-    );
+    if (whiteScratchWithValid) {
+      const gained = pottedItems
+        .filter((it) => it.ball !== "white")
+        .reduce((acc, it) => acc + (BALL_META[it.ball]?.points ?? 1), 0);
+      const net = gained + getFoulPenalty();
+      showLiveToast(
+        `${shooterName}: +${gained} & Weiss (${getFoulPenalty()}) = ${net >= 0 ? "+" : ""}${net} · Bitte Weisse wieder auflegen!${switchTurn && nextP ? " → " + nextP.name : ""}`,
+        "warning"
+      );
+    } else {
+      showLiveToast(
+        `Foul (${getFoulPenalty()}): ${shooterName} · ${foulReason}${switchTurn && nextP ? " → " + nextP.name : ""}`,
+        "danger"
+      );
+    }
     return;
   }
 
@@ -1961,19 +1998,36 @@ function renderGameModeChrome() {
     }
   }
 
-  // Helpful Snooker colored-ball respot reminder with glossy 3D ball icons (always non-blocking!)
+  // Helpful Respot Reminder for White cue ball (Snooker & 8-Ball) and colored balls (Snooker)
   if (respotBannerEl) {
-    if (isSnooker && snookerState.pendingRespots.length > 0) {
-      const names = snookerState.pendingRespots.map((b) => BALL_META[b]?.label || b).join(" & ");
+    const pendingList = [
+      ...new Set([
+        ...(Array.isArray(lockedRack?.pending) ? lockedRack.pending : []),
+        ...(isSnooker && Array.isArray(snookerState.pendingRespots) ? snookerState.pendingRespots : []),
+      ]),
+    ].filter((b) => (isSnooker ? true : b === "white"));
+
+    if (pendingList.length > 0) {
+      const labelFor = (b) => (b === "white" ? "Weisse" : BALL_META[b]?.label || b);
+      const names = pendingList.map(labelFor).join(" & ");
+      const onlyWhite = pendingList.length === 1 && pendingList[0] === "white";
       respotTextEl.replaceChildren();
       const iconSpan = document.createElement("span");
       iconSpan.textContent = "♻️";
       respotTextEl.append(iconSpan);
-      snookerState.pendingRespots.forEach((b) => {
+      pendingList.forEach((b) => {
         respotTextEl.append(createMiniBallEl(b, { large: true }));
       });
       const txt = document.createElement("span");
-      txt.textContent = `Bitte ${names} wieder auf den Spot zuruecklegen! (Falls vergessen: einfach weiterspielen)`;
+      if (onlyWhite) {
+        txt.textContent = is8Ball
+          ? "Bitte Weisse wieder auf den Tisch legen (Ball in Hand)!"
+          : "Bitte Weisse wieder auf den Tisch legen!";
+      } else if (pendingList.includes("white")) {
+        txt.textContent = `Bitte ${names} wieder auf den Tisch / Spot zuruecklegen!`;
+      } else {
+        txt.textContent = `Bitte ${names} wieder auf den Spot zuruecklegen! (Falls vergessen: einfach weiterspielen)`;
+      }
       respotTextEl.append(txt);
       respotBannerEl.hidden = false;
     } else {
