@@ -213,7 +213,7 @@ let socketConnected = false;
 let shouldAutoReconnect = false;
 let reconnectTimer = null;
 let pingTimer = null;
-let activeCameraShot = null; // { shotId, turnId, shooterId, prevActivePlayerId, potted: [...] }
+
 let visionBackendLabel = "";
 let cameraPaused = false;
 const clientId = `cli_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -346,16 +346,52 @@ function getSharedMatchPayload() {
   };
 }
 
-function pushMatchState({ resetRack = false, shotId = null } = {}) {
+let serverRules = false;
+let matchVersion = 0;
+let lockedRack = null;
+const rackPanel = document.querySelector("[data-rack-panel]");
+const rackLock = document.querySelector("[data-rack-lock]");
+const respotConfirm = document.querySelector("[data-respot-confirm]");
+rackLock.addEventListener("click", () => sendCommand("lock_rack"));
+respotConfirm.addEventListener("click", () => sendCommand("respot_confirm"));
+
+function renderRack() {
+  rackPanel.hidden = !serverRules || !socketConnected;
+  if (rackPanel.hidden) return;
+  rackLock.hidden = Boolean(lockedRack);
+  const pending = lockedRack?.pending || [];
+  respotConfirm.hidden = !pending.length;
+  const total = Object.values(lockedRack?.remaining || {}).reduce((a, b) => a + b, 0);
+  const red = gameMode === "snooker" && lockedRack ? " · " + lockedRack.remaining.red + " Rote" : "";
+  const names = pending.map(b => BALL_META[b]?.label || b).join(", ");
+  rackPanel.querySelector("[data-rack-info]").textContent = pending.length
+    ? "Bitte wieder einsetzen: " + names
+    : lockedRack ? "Bestand · " + total + (total === 1 ? " Kugel" : " Kugeln") + red
+    : "Live-Wertung wartet auf den Startbestand";
+}
+
+function sendCommand(action, fields = {}) {
+  if (!serverRules || !socketConnected || socket?.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify({ action, version: matchVersion, ...fields }));
+  return true;
+}
+
+function pushMatchState({ resetRack = false } = {}) {
   if (!socket || !socketConnected || socket.readyState !== WebSocket.OPEN) return;
+  const payload = getSharedMatchPayload();
+  if (lockedRack && !resetRack) {
+    delete payload.events;
+    delete payload.turnHistory;
+    delete payload.snookerState;
+  }
   try {
     socket.send(
       JSON.stringify({
         action: "sync_match",
+        version: matchVersion,
         sender_id: clientId,
         reset_rack: resetRack,
-        shot_id: shotId,
-        state: getSharedMatchPayload(),
+        state: payload,
       })
     );
   } catch {
@@ -364,14 +400,19 @@ function pushMatchState({ resetRack = false, shotId = null } = {}) {
 }
 
 function applyRemoteMatchState(msg) {
-  if (!msg || !msg.state || msg.sender_id === clientId) return;
+  if (!msg?.state || (!msg.initial && msg.version < matchVersion)) return;
+  if (msg.initial) serverRules = Boolean(msg.server_rules);
+  matchVersion = msg.version;
+  lockedRack = msg.state.rack || null;
+  if (msg.error) showLiveToast(msg.error, "warning");
   const st = msg.state;
   const serverHasData =
     (Array.isArray(st.players) && st.players.length > 0) ||
     (Array.isArray(st.events) && st.events.length > 0) ||
     Boolean(st.pool8State && (st.pool8State.pottedBalls?.length > 0 || st.pool8State.teams?.some((t) => t.wins > 0)));
 
-  if (msg.initial && !serverHasData) {
+  if (msg.initial && !serverHasData && !lockedRack) {
+    renderRack();
     if (players.length > 0 || events.length > 0) {
       pushMatchState();
     }
@@ -496,9 +537,12 @@ function loadState() {
 
 function setGameMode(mode, { fromCamera = false, reason = "" } = {}) {
   if (mode !== "snooker" && mode !== "8ball" && mode !== "pyramid") return;
+  if (!fromCamera && lockedRack && socketConnected && mode !== gameMode) {
+    showLiveToast("Vor dem Moduswechsel bitte ein neues Spiel starten", "warning");
+    return;
+  }
   const changed = gameMode !== mode;
   gameMode = mode;
-  activeCameraShot = null;
   saveState();
   render();
 
@@ -714,7 +758,7 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
     });
 
     // If a colored ball fell illegally while reds remain, remind players to respot it!
-    if (snookerState.redsRemaining > 0 && colorsPotted.length > 0) {
+    if (colorsPotted.length > 0) {
       snookerState.pendingRespots = [...new Set(colorsPotted.map((c) => c.ball))];
     }
 
@@ -773,6 +817,7 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
         "ok"
       );
     } else {
+      snookerState.pendingRespots = [colBall];
       snookerState.expected = "endgame";
       snookerState.endgameIdx = 0;
       showLiveToast(
@@ -1176,6 +1221,7 @@ function setActivePool8Team(teamIdx) {
 }
 
 function advanceTurn(recordManual = false) {
+  if (recordManual && sendCommand("manual_shot")) return;
   if (gameMode === "8ball") {
     const prevPool8 = deepClone(pool8State);
     const prevIdx = pool8State.activeTeamIdx;
@@ -1221,6 +1267,9 @@ function advanceTurn(recordManual = false) {
 }
 
 function recordManualAction(playerId, type, ball) {
+  const picked = gameMode === "pyramid" ? (type === "foul" ? null : "pyramid_white")
+    : (type === "foul" ? "white" : ball);
+  if (sendCommand("manual_shot", { shooter: playerId, ball: picked })) return;
   const turnId = makeId("turn");
   if (activePlayerId === null) activePlayerId = playerId;
 
@@ -1248,6 +1297,7 @@ function recordManualAction(playerId, type, ball) {
 }
 
 function recordManualPool8Ball(teamIdx, ballKey) {
+  if (sendCommand("manual_shot", { shooter: teamIdx, ball: ballKey })) return;
   if (pool8State.winnerTeamIdx !== null) return;
   pool8State.activeTeamIdx = teamIdx;
   evaluatePool8Shot({
@@ -1261,6 +1311,7 @@ function recordManualPool8Ball(teamIdx, ballKey) {
 }
 
 function undoLastTurn() {
+  if (lockedRack && sendCommand("undo_turn")) return;
   if (turnHistory.length === 0 && events.length === 0) return;
 
   if (turnHistory.length > 0) {
@@ -1425,7 +1476,7 @@ function renderGameModeChrome() {
       snookerTargetDotEl.className = `target-dot ${info.dotClass}`;
       snookerTargetTextEl.textContent = info.label;
       snookerTargetPillEl.title =
-        snookerState.expected === "endgame"
+        snookerState.expected === "endgame" && !(socketConnected && lockedRack)
           ? "Klicken, falls diese Kugel fehlt und uebersprungen werden soll"
           : "Aktuell erwartete Snooker-Kugel";
     } else if (is8Ball) {
@@ -1447,9 +1498,9 @@ function renderGameModeChrome() {
     }
   }
 
-  // Snooker Respot Reminder Banner (non-blocking!)
+  // In live play the rack panel handles all respots, including white.
   if (respotBannerEl) {
-    if (isSnooker && snookerState.pendingRespots.length > 0) {
+    if (isSnooker && !(socketConnected && lockedRack) && snookerState.pendingRespots.length > 0) {
       const names = snookerState.pendingRespots.map((b) => BALL_META[b]?.label || b).join(" & ");
       respotTextEl.textContent = `♻️ Bitte ${names} wieder auf den Spot zuruecklegen! (Falls vergessen: einfach weiterspielen)`;
       respotBannerEl.hidden = false;
@@ -1884,6 +1935,9 @@ function renderEventLog() {
     });
     actions.append(removeBtn);
 
+    // A connected match is edited by undo + replay, never by deleting
+    // individual event rows and leaving the physical inventory unchanged.
+    if (socketConnected && lockedRack) actions.replaceChildren();
     topRow.append(left, actions);
 
     const metaRow = document.createElement("div");
@@ -1963,6 +2017,7 @@ function updateLimitState() {
 }
 
 function render() {
+  renderRack();
   renderGameModeChrome();
   renderModeControls();
   renderTurnBanner();
@@ -1993,6 +2048,7 @@ function setVisionHealth(level, message) {
 }
 
 function updateSyncUi() {
+  renderRack();
   if (socketConnected) {
     syncBadgeEl.textContent = visionBackendLabel ? `Live · ${visionBackendLabel}` : "Live";
     syncBadgeEl.className = "sync-badge is-live";
@@ -2033,15 +2089,6 @@ async function fetchVisionDetectorInfo() {
   }
 }
 
-function ensureShooterForCamera() {
-  if (players.length === 0) {
-    const created = addPlayer("Spieler 1");
-    showLiveToast("Spieler 1 automatisch angelegt (Kamera-Treffer erkannt)", "warning");
-    return created.id;
-  }
-  return activePlayerId ?? getOrderedTurnPlayers()[0].id;
-}
-
 function handleVisionEvent(msg) {
   if (!msg || !msg.type || msg.type === "pong") return;
 
@@ -2051,6 +2098,7 @@ function handleVisionEvent(msg) {
   }
 
   if (msg.type === "pause_state") {
+    if (msg.is_foul) shotIndicatorEl.hidden = true;
     cameraPaused = Boolean(msg.is_foul);
     renderPauseButton();
     return;
@@ -2072,114 +2120,15 @@ function handleVisionEvent(msg) {
     return;
   }
 
-  if (msg.type === "ball_respotted" && msg.ball) {
-    if (snookerState.pendingRespots.includes(msg.ball)) {
-      snookerState.pendingRespots = snookerState.pendingRespots.filter((b) => b !== msg.ball);
-      const lbl = BALL_META[msg.ball]?.label || msg.ball;
-      showLiveToast(`✓ ${lbl} wieder auf dem Tisch erkannt`, "ok");
-      saveState();
-      render();
-    }
-    return;
-  }
-
-  if (msg.type === "shot_started") {
-    shotIndicatorEl.hidden = false;
-    // Non-blocking: if players forgot to respot an earlier color and started shooting, clear banner smoothly
-    if (gameMode === "snooker" && snookerState.pendingRespots.length > 0) {
-      snookerState.pendingRespots = [];
-      render();
-    }
-    const shooterId =
-      gameMode === "8ball"
-        ? pool8State.activeTeamIdx
-        : players.length > 0
-          ? activePlayerId ?? getOrderedTurnPlayers()[0].id
-          : null;
-    activeCameraShot = {
-      shotId: msg.shot_id || makeId("shot"),
-      turnId: makeId("turn"),
-      shooterId,
-      potted: [],
-    };
-    return;
-  }
-
-  if (msg.type === "shot_cancelled") {
+  // Scoring belongs to the server. Vision events are only UI feedback.
+  if (msg.type === "shot_started") shotIndicatorEl.hidden = false;
+  if (msg.type === "shot_ended" || msg.type === "shot_cancelled") {
     shotIndicatorEl.hidden = true;
-    activeCameraShot = null;
-    return;
+    const tone = msg.type === "shot_cancelled" ? "warning" : msg.foul_occurred ? "danger" : "ok";
+    showLiveToast(msg.message, tone);
+    scheduleSort();
   }
-
-  if (msg.type === "ball_potted") {
-    if (msg.event_id && events.some((ev) => ev.id === msg.event_id)) return;
-    if (!activeCameraShot) {
-      activeCameraShot = {
-        shotId: msg.shot_id || makeId("shot"),
-        turnId: makeId("turn"),
-        shooterId: gameMode === "8ball" ? pool8State.activeTeamIdx : ensureShooterForCamera(),
-        potted: [],
-      };
-    }
-    activeCameraShot.potted.push({
-      event_id: msg.event_id || makeId("ev"),
-      ball: msg.ball || (msg.is_foul ? "white" : "red"),
-      pocket: msg.pocket || null,
-      pocketLabel: msg.pocket_label || POCKET_LABELS[msg.pocket] || null,
-      needs_respot: Boolean(msg.needs_respot),
-      reds_remaining: msg.reds_remaining,
-      timestamp: msg.timestamp || new Date().toISOString(),
-    });
-    return;
-  }
-
-  if (msg.type === "shot_ended") {
-    shotIndicatorEl.hidden = true;
-    const shot = activeCameraShot || {
-      shotId: msg.shot_id || makeId("shot"),
-      turnId: makeId("turn"),
-      shooterId: gameMode === "8ball" ? pool8State.activeTeamIdx : null,
-      potted: [],
-    };
-    activeCameraShot = null;
-
-    const effectiveMode = msg.game_mode || gameMode;
-    if (effectiveMode !== gameMode) {
-      gameMode = effectiveMode;
-    }
-
-    if (gameMode === "8ball") {
-      evaluatePool8Shot({
-        turnId: shot.turnId,
-        pottedItems: shot.potted,
-        source: "camera",
-      });
-    } else {
-      if (players.length === 0 && shot.potted.length === 0) return;
-      const shooterId = shot.shooterId ?? ensureShooterForCamera();
-      if (gameMode === "snooker") {
-        evaluateSnookerShot({
-          shooterId,
-          turnId: shot.turnId,
-          pottedItems: shot.potted,
-          source: "camera",
-          redsRemainingFromCam: msg.reds_remaining,
-        });
-      } else {
-        evaluatePyramidShot({
-          shooterId,
-          turnId: shot.turnId,
-          pottedItems: shot.potted,
-          source: "camera",
-        });
-      }
-      scheduleSort();
-    }
-
-    saveState();
-    pushMatchState({ shotId: shot.shotId });
-    render();
-  }
+  if (msg.type === "ball_respotted") showLiveToast(msg.message, "ok");
 }
 
 function stopPingTimer() {
@@ -2344,6 +2293,7 @@ teamNameInputs.forEach((inp) => {
 });
 
 respotDismissBtn?.addEventListener("click", () => {
+  if (lockedRack && socketConnected) return;
   snookerState.pendingRespots = [];
   saveState();
   pushMatchState();
@@ -2351,6 +2301,7 @@ respotDismissBtn?.addEventListener("click", () => {
 });
 
 snookerTargetPillEl?.addEventListener("click", () => {
+  if (lockedRack && socketConnected) return;
   if (gameMode === "snooker" && snookerState.expected === "endgame" && snookerState.endgameIdx < ENDGAME_ORDER.length - 1) {
     snookerState.endgameIdx += 1;
     saveState();
@@ -2423,7 +2374,7 @@ previewAutoDetectBtn?.addEventListener("click", async () => {
   try {
     const res = await fetch(`${base}/api/auto-detect`, { method: "POST" });
     const report = await res.json();
-    showLiveToast(report.message || "Auto-Detect abgeschlossen", report.status === "ok" ? "ok" : "warning");
+    showLiveToast(report.detail || report.message || "Auto-Detect abgeschlossen", report.status === "ok" ? "ok" : "warning");
   } catch {
     showLiveToast("Vision-Server nicht erreichbar fuer Auto-Detect", "danger");
   }
