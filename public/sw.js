@@ -1,4 +1,4 @@
-const CACHE_NAME = 'snooker-scoreboard-v23';
+const CACHE_NAME = 'snooker-scoreboard-v24';
 const PRECACHE_URLS = [
   '/',
   '/scoreboard',

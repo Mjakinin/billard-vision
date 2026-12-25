@@ -1229,6 +1229,7 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
       playerId: shooterId,
       type: "foul",
       ball: hasWhite ? "white" : whiteItem.ball,
+      pottedBalls: [...balls],
       pocket: whiteItem.pocket || null,
       pocketLabel: whiteItem.pocketLabel || null,
       note: foulReason,
@@ -2411,18 +2412,64 @@ function escapeHtml(text) {
     .replaceAll(">", "&gt;");
 }
 
+function formatBallLabelClean(ballKey) {
+  if (ballKey === "white") return "Weiss";
+  if (ballKey === "pyramid_white") return "Weiss";
+  if (ballKey === "pyramid_cue") return "Spielball";
+  return BALL_META[ballKey]?.label || ballKey;
+}
+
+function formatTurnBallsSummary(ballKeys) {
+  const counts = new Map();
+  ballKeys.forEach((k) => {
+    if (!k) return;
+    counts.set(k, (counts.get(k) || 0) + 1);
+  });
+  return [...counts.entries()]
+    .map(([k, n]) => `${n}× ${formatBallLabelClean(k)}`)
+    .join(", ");
+}
+
+function groupEventsByTurn(modeEvents) {
+  const groups = [];
+  const byTurn = new Map();
+  modeEvents.forEach((ev) => {
+    const key = ev.turnId ? `turn:${ev.turnId}` : `single:${ev.id}`;
+    if (byTurn.has(key)) {
+      byTurn.get(key).push(ev);
+    } else {
+      const arr = [ev];
+      byTurn.set(key, arr);
+      groups.push(arr);
+    }
+  });
+  return groups;
+}
+
 function renderEventLog() {
   logListEl.replaceChildren();
   const modeEvents = events.filter((ev) => !ev.gameMode || ev.gameMode === gameMode);
-  logEmptyEl.hidden = modeEvents.length > 0;
+  const turnGroups = groupEventsByTurn(modeEvents);
+  logEmptyEl.hidden = turnGroups.length > 0;
 
-  modeEvents.slice(0, 60).forEach((ev) => {
+  turnGroups.slice(0, 60).forEach((group) => {
+    const primary = group[0];
+    const hasFoul = group.some((e) => e.type === "foul");
+    const hasPot = group.some((e) => e.type === "pot");
+    const itemType = hasFoul ? "foul" : hasPot ? "pot" : "miss";
     const actorName =
-      ev.gameMode === "8ball"
-        ? ev.teamName || pool8State.teams[ev.playerId]?.name || `Team ${Number(ev.playerId) + 1}`
-        : getPlayerById(ev.playerId)?.name || "Spieler";
+      primary.gameMode === "8ball"
+        ? primary.teamName || pool8State.teams[primary.playerId]?.name || `Team ${Number(primary.playerId) + 1}`
+        : getPlayerById(primary.playerId)?.name || "Spieler";
+
+    // Full list of balls potted on this turn (e.g. ["red", "red", "white"] -> "2× Rot, 1× Weiss")
+    const fullFromEvent = group.find((e) => Array.isArray(e.pottedBalls) && e.pottedBalls.length > 0)?.pottedBalls;
+    const turnBalls = fullFromEvent
+      ? [...fullFromEvent]
+      : [...group].reverse().filter((e) => e.type !== "miss" && e.ball).map((e) => e.ball);
+
     const item = document.createElement("article");
-    item.className = `log-item is-${ev.type}`;
+    item.className = `log-item is-${itemType}`;
 
     const topRow = document.createElement("div");
     topRow.className = "log-item-top";
@@ -2430,47 +2477,50 @@ function renderEventLog() {
     const left = document.createElement("div");
     left.className = "log-item-title";
 
-    if (ev.type === "pot") {
-      const meta = BALL_META[ev.ball] || BALL_META.red;
-      const dot = document.createElement("span");
-      dot.className = `log-ball-dot ${meta.className}`;
+    if (turnBalls.length > 0) {
+      const ballStrip = document.createElement("span");
+      ballStrip.className = "log-balls-strip";
+      turnBalls.slice(0, 6).forEach((b) => {
+        ballStrip.append(createMiniBallEl(b));
+      });
+      left.append(ballStrip);
+
+      const summaryTxt = formatTurnBallsSummary(turnBalls);
+      const foulEv = group.find((e) => e.type === "foul");
+      const noteText = foulEv?.note || group.find((e) => e.note)?.note || "";
       const txt = document.createElement("span");
-      const suffix =
-        ev.gameMode === "8ball"
-          ? ev.note
-            ? ` · ${escapeHtml(ev.note)}`
-            : ""
-          : ` <strong>+${gameMode === "pyramid" ? 1 : meta.points}</strong>`;
-      txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · ${escapeHtml(meta.label)}${suffix}`;
-      left.append(dot, txt);
-    } else if (ev.type === "foul") {
-      const dot = document.createElement("span");
-      dot.className = "log-ball-dot ball-penalty";
-      const txt = document.createElement("span");
-      if (ev.gameMode === "8ball") {
-        txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · ${escapeHtml(ev.note || "Foul (Wechsel)")}`;
+
+      if (primary.gameMode === "8ball") {
+        const extra = noteText ? ` · ${escapeHtml(noteText)}` : hasFoul ? " · Foul (Wechsel)" : "";
+        txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · ${escapeHtml(summaryTxt)}${extra}`;
       } else {
-        const pts = getFoulPenalty();
-        txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · Foul <strong>${pts}</strong>${ev.note ? " (" + escapeHtml(ev.note) + ")" : ""}`;
+        const netPts = group.reduce((acc, e) => acc + getEventPoints(e), 0);
+        const netStr = netPts > 0 ? `+${netPts}` : String(netPts);
+        const netCls = netPts > 0 ? "is-pos" : netPts < 0 ? "is-neg" : "is-zero";
+        const foulTag = hasFoul
+          ? ` <span class="log-foul-note">(${escapeHtml(noteText || "Foul")})</span>`
+          : "";
+        txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · ${escapeHtml(summaryTxt)} <span class="log-delta-pill ${netCls}">${netStr}</span>${foulTag}`;
       }
-      left.append(dot, txt);
+      left.append(txt);
     } else {
       const txt = document.createElement("span");
-      txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · Fehlstoss (Wechsel)`;
+      txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · Fehlstoss <span class="log-foul-note">(0 Kugeln · Wechsel)</span>`;
       left.append(txt);
     }
 
     const actions = document.createElement("div");
     actions.className = "log-item-actions";
 
-    if (ev.type !== "miss" && ev.gameMode !== "8ball") {
+    const singleEditable = group.length === 1 && primary.type !== "miss" && primary.gameMode !== "8ball";
+    if (singleEditable) {
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.className = "log-icon-btn";
       editBtn.textContent = "✎";
       editBtn.title = "Eintrag korrigieren";
       editBtn.addEventListener("click", () => {
-        editingEventId = editingEventId === ev.id ? null : ev.id;
+        editingEventId = editingEventId === primary.id ? null : primary.id;
         renderEventLog();
       });
       actions.append(editBtn);
@@ -2480,10 +2530,11 @@ function renderEventLog() {
     removeBtn.type = "button";
     removeBtn.className = "log-icon-btn";
     removeBtn.textContent = "×";
-    removeBtn.title = "Eintrag loeschen";
+    removeBtn.title = "Zug loeschen";
     removeBtn.addEventListener("click", () => {
-      events = events.filter((candidate) => candidate.id !== ev.id);
-      if (editingEventId === ev.id) editingEventId = null;
+      const idsToDrop = new Set(group.map((e) => e.id));
+      events = events.filter((candidate) => !idsToDrop.has(candidate.id));
+      if (editingEventId && idsToDrop.has(editingEventId)) editingEventId = null;
       if (gameMode !== "8ball") sortDisplayByScore();
       saveState();
       pushMatchState();
@@ -2497,14 +2548,16 @@ function renderEventLog() {
 
     const metaRow = document.createElement("div");
     metaRow.className = "log-item-meta";
-    const parts = [formatTime(ev.timestamp)];
-    if (ev.pocketLabel) parts.push(ev.pocketLabel);
-    if (ev.source === "camera") parts.push("CAM");
+    const parts = [formatTime(primary.timestamp)];
+    const pockets = [...new Set(group.map((e) => e.pocketLabel).filter(Boolean))];
+    if (pockets.length > 0) parts.push(pockets.join(", "));
+    if (group.some((e) => e.source === "camera")) parts.push("CAM");
     metaRow.textContent = parts.join(" · ");
 
     item.append(topRow, metaRow);
 
-    if (editingEventId === ev.id && ev.gameMode !== "8ball") {
+    if (singleEditable && editingEventId === primary.id && primary.gameMode !== "8ball") {
+      const ev = primary;
       const editor = document.createElement("div");
       editor.className = "log-inline-editor";
 
@@ -2548,6 +2601,7 @@ function renderEventLog() {
         ev.playerId = Number(playerSelect.value);
         ev.type = newType;
         ev.ball = newBall;
+        ev.pottedBalls = newBall ? [newBall] : [];
         editingEventId = null;
         sortDisplayByScore();
         saveState();

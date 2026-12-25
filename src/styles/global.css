@@ -2556,3 +2556,46 @@ body.is-viewer-mode .pool8-ball-chip {
   color: #ffd480;
   font-size: 0.82rem;
 }
+
+/* Per-turn grouped Event Log ball strip & net delta pill */
+.log-balls-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.log-delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-delta-pill.is-pos {
+  background: rgba(49, 210, 124, 0.2);
+  color: #7bf0b2;
+  border: 1px solid rgba(49, 210, 124, 0.42);
+}
+
+.log-delta-pill.is-neg {
+  background: rgba(255, 92, 110, 0.2);
+  color: #ffadb6;
+  border: 1px solid rgba(255, 92, 110, 0.45);
+}
+
+.log-delta-pill.is-zero {
+  background: rgba(190, 215, 202, 0.14);
+  color: #c8ded2;
+  border: 1px solid rgba(190, 215, 202, 0.25);
+}
+
+.log-foul-note {
+  color: rgba(226, 238, 232, 0.72);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
