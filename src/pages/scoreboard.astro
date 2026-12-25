@@ -46,6 +46,11 @@ import "../styles/global.css";
           </a>
         </div>
         <div class="nav-right">
+          <div class="game-mode-nav" role="group" aria-label="Aktiver Spielmodus">
+            <button type="button" class="gm-pill is-active" data-game-mode-btn="snooker">Snooker</button>
+            <button type="button" class="gm-pill" data-game-mode-btn="8ball">8-Ball</button>
+            <button type="button" class="gm-pill" data-game-mode-btn="pyramid">Pyramide</button>
+          </div>
           <button
             type="button"
             class="quick-mode-pill"
@@ -65,20 +70,20 @@ import "../styles/global.css";
       <main>
         <header class="scoreboard-header">
           <div>
-            <p class="eyebrow">Live ranking &amp; vision sync</p>
-            <h1>Scoreboard</h1>
+            <p class="eyebrow" data-header-eyebrow>Live ranking &amp; vision sync</p>
+            <h1 data-header-title>Snooker Scoreboard</h1>
           </div>
-          <p class="lead">
+          <p class="lead" data-header-lead>
             Frame-ready fuer grosse Screens &amp; Handys: Spieler hinzufuegen, live per Kamera
             oder manuell buchen, jederzeit korrigieren.
           </p>
         </header>
 
-        <section class="scoreboard-layout" data-scoreboard-layout data-sidebar-collapsed="false" aria-label="Snooker Scoreboard">
+        <section class="scoreboard-layout" data-scoreboard-layout data-sidebar-collapsed="false" aria-label="Billard Scoreboard">
           <!-- LEFT: Collapsible Controls, Mode Switch & Camera Sync -->
           <aside class="control-area" data-control-area aria-label="Spieler und Einstellungen">
             <div class="control-area-header">
-              <h2>Spieler</h2>
+              <h2 data-sidebar-heading>Spieler</h2>
               <button
                 type="button"
                 class="collapse-icon-btn"
@@ -90,34 +95,52 @@ import "../styles/global.css";
               </button>
             </div>
 
-            <form class="player-form" data-player-form>
-              <label class="field-label" for="player-name">Name</label>
-              <div class="input-row">
-                <input
-                  class="player-input"
-                  id="player-name"
-                  data-player-input
-                  name="player-name"
-                  type="text"
-                  maxlength="20"
-                  autocomplete="off"
-                  placeholder="Spielername"
-                />
-                <button class="submit-button" type="submit">+</button>
-              </div>
-              <p class="form-error" data-form-error aria-live="polite"></p>
-            </form>
+            <!-- Single-player controls (Snooker & Pyramide) -->
+            <div data-single-player-controls>
+              <form class="player-form" data-player-form>
+                <label class="field-label" for="player-name">Name</label>
+                <div class="input-row">
+                  <input
+                    class="player-input"
+                    id="player-name"
+                    data-player-input
+                    name="player-name"
+                    type="text"
+                    maxlength="20"
+                    autocomplete="off"
+                    placeholder="Spielername"
+                  />
+                  <button class="submit-button" type="submit">+</button>
+                </div>
+                <p class="form-error" data-form-error aria-live="polite"></p>
+              </form>
 
-            <div class="status-stack" aria-live="polite">
-              <div class="status-pill">
-                <span>Spieler</span>
-                <strong data-player-count>0/20</strong>
+              <div class="status-stack" aria-live="polite">
+                <div class="status-pill">
+                  <span>Spieler</span>
+                  <strong data-player-count>0/20</strong>
+                </div>
+                <div class="sort-status" data-sort-status hidden></div>
               </div>
-              <div class="sort-status" data-sort-status hidden></div>
             </div>
 
-            <!-- Easy / Hard Foul Mode Switch -->
-            <div class="control-section">
+            <!-- 8-Ball Team controls (shown automatically in 8-Ball mode) -->
+            <div class="team-controls" data-team-controls hidden>
+              <div class="team-name-field">
+                <label class="field-label" for="team1-name">Team 1 Name</label>
+                <input class="player-input" id="team1-name" data-team-name-input="0" type="text" maxlength="22" value="Team 1" />
+              </div>
+              <div class="team-name-field">
+                <label class="field-label" for="team2-name">Team 2 Name</label>
+                <input class="player-input" id="team2-name" data-team-name-input="1" type="text" maxlength="22" value="Team 2" />
+              </div>
+              <p class="mini-hint">
+                Regeln: Eigene Kugel = bleibt dran · Gegner-Kugel (auch mit eigener) oder Weiss = direkt naechstes Team · 8 zu frueh = sofort verloren.
+              </p>
+            </div>
+
+            <!-- Easy / Hard Foul Mode Switch (Snooker only) -->
+            <div class="control-section" data-snooker-foul-section>
               <div class="section-label-row">
                 <span class="field-label">Foul-Modus (live umschaltbar)</span>
               </div>
@@ -140,7 +163,7 @@ import "../styles/global.css";
                 </button>
               </div>
               <p class="mini-hint" data-mode-hint>
-                Standard: Easy Mode. Jedes geloggte Foul zaehlt -1 (jederzeit wechselbar).
+                Standard: Easy Mode. Jedes Foul (Weiss oder falsche Kugel) zaehlt -1.
               </p>
             </div>
 
@@ -167,7 +190,7 @@ import "../styles/global.css";
               </p>
             </div>
 
-            <div class="score-guide">
+            <div class="score-guide" data-score-guide>
               <div class="ball-legend" aria-label="Snooker Punktwerte">
                 <span class="legend-ball ball-red">1</span>
                 <span class="legend-ball ball-yellow">2</span>
@@ -177,42 +200,69 @@ import "../styles/global.css";
                 <span class="legend-ball ball-pink">6</span>
                 <span class="legend-ball ball-black">7</span>
               </div>
-              <p>Rot: +1, Farben: +2 bis +7.</p>
+              <p>Rot → Farbe → Rot (Farben zuruecklegen bis 0 Rote, dann Gelb → Schwarz).</p>
               <p data-foul-guide>Aktives Foul: -1 Punkt (Easy Mode).</p>
             </div>
           </aside>
 
-          <!-- MIDDLE: Live Leaderboard + Active Player Banner -->
+          <!-- MIDDLE: Live Leaderboard / 8-Ball Team Arena + Active Player Banner -->
           <section class="player-list" aria-label="Aktuelle Rangliste">
             <div class="list-heading">
               <div>
-                <p class="table-label">Baize table</p>
-                <h2>Rangliste</h2>
+                <p class="table-label" data-table-mode-label>Snooker · Strenge Reihenfolge</p>
+                <h2 data-main-heading>Rangliste</h2>
               </div>
-              <div class="table-mark" aria-hidden="true">
-                <span></span>
-                <span></span>
-                <span></span>
+              <div class="snooker-target-pill" data-snooker-target-pill>
+                <span class="target-dot ball-red" data-snooker-target-dot></span>
+                <span data-snooker-target-text>Ziel: Rot</span>
               </div>
             </div>
 
             <!-- Live Camera Event Toast -->
             <div class="live-toast" data-live-toast hidden aria-live="polite"></div>
 
-            <!-- Active Player / Turn Bar -->
+            <!-- Snooker Colored Ball Respot Reminder (non-blocking, auto-clears!) -->
+            <div class="respot-banner" data-respot-banner hidden aria-live="polite">
+              <div class="respot-text" data-respot-text>♻️ Bitte farbige Kugel wieder auf den Spot zuruecklegen!</div>
+              <button type="button" class="respot-dismiss-btn" data-respot-dismiss title="Hinweis ausblenden">
+                OK
+              </button>
+            </div>
+
+            <!-- Winner / Rack Over Banner (8-Ball & 2-Player Pyramid) -->
+            <div class="winner-banner" data-winner-banner hidden aria-live="polite">
+              <div class="winner-content">
+                <strong class="winner-title" data-winner-title>🏆 Gewonnen!</strong>
+                <span class="winner-reason" data-winner-reason></span>
+              </div>
+              <button type="button" class="winner-next-btn" data-winner-next>
+                Naechste Runde →
+              </button>
+            </div>
+
+            <!-- Active Player / Team Turn Bar -->
             <div class="turn-banner" data-turn-banner hidden>
               <div class="turn-info">
-                <span class="turn-eyebrow">Am Tisch / Dran</span>
+                <span class="turn-eyebrow" data-turn-eyebrow>Am Tisch / Dran</span>
                 <strong class="turn-player-name" data-active-player-name>—</strong>
                 <span class="turn-shot-status" data-shot-indicator hidden>Stoss laeuft …</span>
               </div>
               <div class="turn-actions">
                 <button
                   type="button"
+                  class="turn-btn turn-btn-pause"
+                  data-pause-camera
+                  aria-pressed="false"
+                  title="Kamera kurz pausieren waehrend ihr Kugeln per Hand umlegt (Ball in Hand / Strafball)"
+                >
+                  ✋ Pause (Hand)
+                </button>
+                <button
+                  type="button"
                   class="turn-btn turn-btn-undo"
                   data-undo-turn
                   disabled
-                  title="Letzten Stoss rueckgaengig machen und gleichen Spieler nochmal schiessen lassen"
+                  title="Letzten Stoss rueckgaengig machen und gleichen Spieler/Team nochmal schiessen lassen"
                 >
                   ↺ Nochmal (Undo)
                 </button>
@@ -220,17 +270,30 @@ import "../styles/global.css";
                   type="button"
                   class="turn-btn turn-btn-next"
                   data-next-player
-                  title="Zum naechsten Spieler wechseln"
+                  title="Zum naechsten Spieler / Team wechseln"
                 >
                   Naechster →
                 </button>
               </div>
             </div>
 
-            <div class="empty-state" data-empty-state>
-              Noch keine Spieler. Fuege links den ersten Namen hinzu und starte den Frame.
+            <!-- Single-Player Ranking View (Snooker & Pyramide) -->
+            <div data-single-player-board>
+              <div class="empty-state" data-empty-state>
+                Noch keine Spieler. Fuege links den ersten Namen hinzu und starte den Frame.
+              </div>
+              <div class="players" data-player-list></div>
             </div>
-            <div class="players" data-player-list></div>
+
+            <!-- 8-Ball Pool 2-Team Arena (shown automatically in 8-Ball mode) -->
+            <div class="pool8-board" data-pool8-board hidden>
+              <div class="pool8-score-strip">
+                <span data-pool8-series-t1>Team 1</span>
+                <strong class="pool8-series-score" data-pool8-series-score>0 : 0</strong>
+                <span data-pool8-series-t2>Team 2</span>
+              </div>
+              <div class="pool8-teams-grid" data-pool8-teams></div>
+            </div>
           </section>
 
           <!-- RIGHT: Live Debug Video Preview + Live Shot & Match Log -->
