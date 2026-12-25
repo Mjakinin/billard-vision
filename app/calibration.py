@@ -685,7 +685,7 @@ class TableCalibrator:
         return proto
 
     def detect_hand_mask(
-        self, raw_shape: Tuple[int, int], warped: np.ndarray
+        self, raw_shape: Tuple[int, int], warped: np.ndarray, lab_frame: Optional[np.ndarray] = None
     ) -> Tuple[np.ndarray, bool]:
         """
         Detects border-touching human hand/arm blobs on the warped table while cleanly
@@ -711,9 +711,10 @@ class TableCalibrator:
                 0,
                 -1,
             )
-        lab = cv2.cvtColor(inner, cv2.COLOR_BGR2LAB).astype(np.float32)
+        lab = (cv2.cvtColor(inner, cv2.COLOR_BGR2LAB) if lab_frame is None
+               else lab_frame[m:-m, m:-m]).astype(np.float32)
         b = self.config.baize_lab
-        chroma_d = np.sqrt((lab[:, :, 1] - b.a) ** 2 + (lab[:, :, 2] - b.b) ** 2)
+        chroma_d = cv2.magnitude(lab[:, :, 1] - b.a, lab[:, :, 2] - b.b)
         if b.a >= 104.0:
             # Matte living-room baize: scale dark-sleeve & pale-hand L thresholds relative to
             # current baize brightness b.l so lower camera exposures (b.l ~ 66, where static
@@ -738,8 +739,12 @@ class TableCalibrator:
             min_area = 2200
             min_dim = 28
 
-        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (open_sz, open_sz))
-        opened = cv2.morphologyEx(non_green, cv2.MORPH_OPEN, k)
+        # Run morphology at half resolution. All thresholds below are in
+        # original table pixels and the resulting mask is restored exactly.
+        small = non_green[::2, ::2]
+        size = (open_sz // 2) | 1
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+        opened = cv2.morphologyEx(small, cv2.MORPH_OPEN, k)
         ih, iw = opened.shape
         num, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
 
@@ -747,16 +752,17 @@ class TableCalibrator:
         inner_hand = np.zeros((ih, iw), dtype=np.uint8)
         for i in range(1, num):
             x, y, bw, bh, area = stats[i]
-            touches = (x <= 6) or (y <= 6) or (x + bw >= iw - 7) or (y + bh >= ih - 7)
-            if touches and area >= min_area and min(bw, bh) >= min_dim:
+            touches = x <= 3 or y <= 3 or x + bw >= iw - 4 or y + bh >= ih - 4
+            if touches and area * 4 >= min_area and min(bw, bh) * 2 >= min_dim:
                 inner_hand[labels == i] = 255
                 found = True
 
         if found:
             # Dilate slightly so a ball carried/nudged right by fingertips counts as touching the hand
-            k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (33, 33))
-            inner_hand = cv2.dilate(inner_hand, k_dil)
-            full_mask[m : h - m, m : w - m] = inner_hand
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
+            inner_hand = cv2.dilate(inner_hand, kernel)
+            full_mask[m:h-m, m:w-m] = cv2.resize(
+                inner_hand, (w-2*m, h-2*m), interpolation=cv2.INTER_NEAREST)
         return full_mask, found
 
     def check_live_health(
@@ -764,6 +770,7 @@ class TableCalibrator:
         raw_shape: Tuple[int, int],
         warped: np.ndarray,
         hand_detected: Optional[bool] = None,
+        lab_frame: Optional[np.ndarray] = None,
     ) -> TableHealth:
         """Evaluates live camera/table health without spamming popups."""
         visible_pockets, missing = self._inspect_pockets(raw_shape, warped)
@@ -773,14 +780,14 @@ class TableCalibrator:
         inner = warped[
             m : self.config.warped_height - m, m : self.config.warped_width - m
         ]
-        lab = cv2.cvtColor(inner, cv2.COLOR_BGR2LAB).astype(np.float32)
+        # Health is an area statistic. Sampling every fourth pixel suffices.
+        sample = (cv2.cvtColor(inner, cv2.COLOR_BGR2LAB) if lab_frame is None
+                  else lab_frame[m:-m, m:-m])[::4, ::4].astype(np.float32)
         b = self.config.baize_lab
-        dist = np.sqrt(
-            0.5 * (lab[:, :, 0] - b.l) ** 2
-            + 1.2 * (lab[:, :, 1] - b.a) ** 2
-            + 1.2 * (lab[:, :, 2] - b.b) ** 2
-        )
-        baize_coverage = float(np.mean(dist < 38.0))
+        dist_sq = (0.5 * (sample[:, :, 0] - b.l) ** 2
+                   + 1.2 * (sample[:, :, 1] - b.a) ** 2
+                   + 1.2 * (sample[:, :, 2] - b.b) ** 2)
+        baize_coverage = float(np.mean(dist_sq < 38.0 ** 2))
         if hand_detected is None:
             _, hand_detected = self.detect_hand_mask(raw_shape, warped)
 

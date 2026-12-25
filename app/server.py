@@ -4,6 +4,9 @@ import asyncio
 import json
 import os
 import threading
+from copy import deepcopy
+from app.game.session import GameSession
+from app.models import new_id
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional, Set
@@ -17,7 +20,7 @@ from app.models import BallColor, DetectorBackend, GameMode, GameModeSelection, 
 from app.pipeline import VisionPipeline
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(os.environ.get("VISION_DATA_DIR", BASE_DIR / "data"))
 UPLOAD_DIR = DATA_DIR / "uploads"
 SOURCE_CONFIG_PATH = DATA_DIR / "source_config.json"
 DEFAULT_CAMERA_URL = "http://192.168.0.83:8080/mjpeg"
@@ -117,7 +120,6 @@ class MatchStateStore:
             "snookerState": None,
             "pool8State": None,
         }
-        self._synced_shot_ids: Set[str] = set()
         self._load()
 
     def _load(self) -> None:
@@ -128,28 +130,19 @@ class MatchStateStore:
             if isinstance(raw, dict) and isinstance(raw.get("state"), dict):
                 self.state.update(raw["state"])
                 self.version = int(raw.get("version", 0))
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"Spielstand nicht lesbar: {self.path}") from exc
 
-    def _save(self) -> None:
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(
-                json.dumps({"version": self.version, "state": self.state}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+    def commit(self, state: dict) -> int:
+        version = self.version + 1
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"version": version, "state": state}, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self.path)
+        self.version, self.state = version, state
+        return version
 
-    def update(self, new_state: dict, shot_id: Optional[str] = None) -> Optional[int]:
-        if not isinstance(new_state, dict):
-            return None
-        if shot_id:
-            if shot_id in self._synced_shot_ids:
-                return None
-            self._synced_shot_ids.add(shot_id)
-            if len(self._synced_shot_ids) > 200:
-                self._synced_shot_ids = set(list(self._synced_shot_ids)[-100:])
+    def update(self, new_state: dict) -> int:
         allowed = (
             "gameMode",
             "players",
@@ -163,12 +156,11 @@ class MatchStateStore:
             "snookerState",
             "pool8State",
         )
+        state = self.state.copy()
         for k in allowed:
             if k in new_state:
-                self.state[k] = new_state[k]
-        self.version += 1
-        self._save()
-        return self.version
+                state[k] = new_state[k]
+        return self.commit(state)
 
 
 ws_manager = ConnectionManager()
@@ -176,48 +168,58 @@ match_store = MatchStateStore(DATA_DIR / "match_state.json")
 pipeline = VisionPipeline(storage_path=DATA_DIR / "calibration.json", target_fps=24.0)
 
 
+def match_message(**extra):
+    return dict(type="match_state", version=match_store.version, state=match_store.state,
+                server_rules=True, **extra)
+
+
+def notify_match():
+    loop = pipeline._event_loop
+    if loop and not loop.is_closed():
+        asyncio.run_coroutine_threadsafe(ws_manager.broadcast_json(match_message()), loop)
+
+
+session = GameSession(pipeline, match_store, notify_match)
+
+
+def connect_camera(url):
+    pipeline.source.use_stream(url)
+    pipeline.live_replay = False
+    pipeline.tracker.reset_baseline(reset_inventory=True)
+    pipeline._stable_rack = 0
+    pipeline._last_frame_shape = None
+    if (DATA_DIR / "calibration.json").exists():
+        pipeline.calibrator.load()
+        pipeline._table_calibrated = True
+        cfg = pipeline.calibrator.config
+        saved_shape = getattr(cfg, "source_shape", None)
+        if saved_shape:
+            pipeline._last_frame_shape = tuple(saved_shape)
+        pipeline.latest_auto_report = None
+    else:
+        pipeline._table_calibrated = False
+    if session.rack:
+        session.restore(reset=True)
+    else:
+        pipeline.set_game_mode(match_store.state.get("gameMode", "snooker"))
+
+
 def _auto_connect_saved_camera() -> None:
     cfg = load_source_config()
-    url = cfg.get("stream_url", "").strip()
-    if cfg.get("default_mode", "stream") != "stream" or not url:
-        return
-    try:
-        has_saved_cal = (DATA_DIR / "calibration.json").exists()
-        pipeline.source.use_stream(url)
-        pipeline.tracker.reset_baseline()
-        # Reload saved real-table calibration right after switching off boot-time simulator
-        # so simulator 1280x720 corners never clobber the user's saved corners/pockets!
-        if has_saved_cal:
-            pipeline.calibrator.load()
-            pipeline._table_calibrated = True
-            import time as _t
-
-            for _ in range(15):
-                if pipeline.latest_raw is not None and pipeline.latest_raw.shape != (720, 1280, 3):
-                    break
-                _t.sleep(0.1)
-            if pipeline.latest_raw is not None:
-                warped = pipeline.calibrator.warp(pipeline.latest_raw)
-                vis, _ = pipeline.calibrator._inspect_pockets(pipeline.latest_raw.shape, warped)
-                if vis == 6:
-                    return
-        res = pipeline.run_auto_detect()
-        # If auto-detect failed (e.g. room light currently off during server restart), restore
-        # saved real-table calibration so it snaps back to 6/6 immediately when light turns on!
-        if has_saved_cal and (not res or not res.get("ok")):
-            pipeline.calibrator.load()
-            pipeline._table_calibrated = True
-    except Exception:
-        # Keep simulator fallback active cleanly when phone camera is currently turned off
-        pipeline.source.last_error = f"Kamera ({url}) offline – Simulator aktiv"
+    if cfg["default_mode"] == "stream" and cfg["stream_url"]:
+        try:
+            with pipeline.frame_lock:
+                connect_camera(cfg["stream_url"])
+        except Exception as exc:
+            pipeline.source.last_error = f"Kamera nicht verfügbar ({exc})"
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     loop = asyncio.get_running_loop()
-    pipeline.set_event_broadcaster(loop, ws_manager.broadcast)
     pipeline.start()
-    if "PYTEST_CURRENT_TEST" not in os.environ:
+    pipeline.set_event_broadcaster(loop, ws_manager.broadcast)
+    if os.environ.get("VISION_AUTOCONNECT", "1") == "1" and "PYTEST_CURRENT_TEST" not in os.environ:
         threading.Thread(
             target=_auto_connect_saved_camera,
             daemon=True,
@@ -225,6 +227,7 @@ async def lifespan(_app: FastAPI):
         ).start()
     yield
     pipeline.stop()
+    pipeline._event_loop = None
 
 
 app = FastAPI(title="Snooker Vision Tracker", version="1.0.0", lifespan=lifespan)
@@ -623,8 +626,9 @@ def _run_custom_yolo_train_bg() -> None:
             text=True,
         )
         if proc.returncode == 0:
-            reloaded = pipeline.detector.custom_yolo_snooker.reload()
-            pipeline.tracker.reset_baseline(reset_inventory=False)
+            with pipeline.frame_lock:
+                reloaded = pipeline.detector.custom_yolo_snooker.reload()
+                pipeline.tracker.reset_baseline()
             st = _read_yolo_train_status()
             if reloaded:
                 st["message"] = st.get("message", "Fertig!") + " (Hot-Reload OK ✅)"
@@ -665,7 +669,8 @@ async def yolo_label_train():
         raise HTTPException(status_code=409, detail="Custom-YOLO-Training läuft bereits.")
     with _yolo_label_lock:
         meta = _load_yolo_meta()
-        verified_n = sum(1 for v in meta.values() if v.get("verified"))
+        holdout = set(json.loads((BASE_DIR / "scripts" / "holdout.json").read_text()))
+        verified_n = sum(1 for k, v in meta.items() if k not in holdout and v.get("verified"))
     if verified_n < 8:
         raise HTTPException(
             status_code=400,
@@ -693,6 +698,7 @@ async def yolo_label_train_status():
 @app.get("/api/state")
 async def get_state():
     data = pipeline.get_state_dict()
+    data["review"] = session.review
     data["connected_clients"] = len(ws_manager.clients)
     data["saved_stream_url"] = load_source_config().get("stream_url", DEFAULT_CAMERA_URL)
     return data
@@ -705,14 +711,18 @@ async def get_match_state():
 
 @app.post("/api/auto-detect")
 async def auto_detect():
-    report = pipeline.run_auto_detect()
+    with pipeline.frame_lock:
+        if pipeline.tracker.state != "IDLE":
+            raise HTTPException(409, "Erst den Stoß abschließen")
+        report = pipeline.run_auto_detect()
     return report.model_dump()
 
 
 @app.post("/api/calibration/corners")
 async def update_corners(req: CornersRequest):
     try:
-        cfg = pipeline.set_corners(req.corners)
+        with pipeline.frame_lock:
+            cfg = pipeline.set_corners(req.corners)
         return {"ok": True, "calibration": cfg.model_dump()}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -721,7 +731,8 @@ async def update_corners(req: CornersRequest):
 @app.post("/api/calibration/sample-color")
 async def sample_color(req: SampleColorRequest):
     try:
-        cfg = pipeline.sample_color(req.x, req.y, req.target, view=req.view)
+        with pipeline.frame_lock:
+            cfg = pipeline.sample_color(req.x, req.y, req.target, view=req.view)
         return {"ok": True, "target": req.target, "calibration": cfg.model_dump()}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -730,7 +741,8 @@ async def sample_color(req: SampleColorRequest):
 @app.post("/api/detector")
 async def switch_detector(req: DetectorRequest):
     try:
-        info = pipeline.set_detector_backend(req.backend)
+        with pipeline.frame_lock:
+            info = pipeline.set_detector_backend(req.backend)
         return {"ok": True, "detector": info}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -744,15 +756,26 @@ async def switch_game_mode(req: GameModeRequest):
 
 @app.post("/api/rack/lock")
 async def lock_rack():
-    pipeline.reset_baseline("Rack eingeloggt (Ausschlussprinzip zurückgesetzt)", reset_inventory=True)
-    return {"ok": True, "game_mode": pipeline.game_mode_report.model_dump()}
+    with pipeline.frame_lock:
+        if pipeline.source.mode == "stream" and pipeline.source.last_error:
+            raise HTTPException(409, "Kein gültiges Kamerabild")
+        if pipeline._stable_rack < 8 or pipeline.source.mode == "file":
+            raise HTTPException(409, "Bitte auf eine stabile, freie Tischansicht warten")
+        try:
+            session.lock(pipeline.tracker._current_stable_counts())
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+    return {"ok": True, "rack": session.rack}
 
 
 @app.post("/api/calibration/reset")
 async def reset_calibration():
-    cfg = pipeline.calibrator.reset_defaults()
-    pipeline._table_calibrated = False
-    pipeline.tracker.reset_baseline()
+    with pipeline.frame_lock:
+        if session.rack:
+            raise HTTPException(409, "Kalibrierung während eines Spiels nur gezielt anpassen")
+        cfg = pipeline.calibrator.reset_defaults()
+        pipeline._table_calibrated = False
+        pipeline.tracker.reset_baseline()
     return {"ok": True, "calibration": cfg.model_dump()}
 
 
@@ -770,7 +793,10 @@ async def toggle_crop(req: OverlayRequest):
 
 @app.post("/api/pause")
 async def toggle_pause(req: OverlayRequest):
-    paused = pipeline.set_paused(req.enabled)
+    with pipeline.frame_lock:
+        paused = pipeline.set_paused(req.enabled)
+        if not paused:
+            session.review = ""
     return {"ok": True, "paused": paused}
 
 
@@ -786,22 +812,26 @@ async def list_sample_videos():
 
 
 @app.post("/api/source")
-async def switch_source(req: SourceRequest):
+def switch_source(req: SourceRequest):
+    with pipeline.frame_lock:
+        return _switch_source(req)
+
+
+def _switch_source(req):
     try:
         if req.mode == "simulator":
+            pipeline.tracker.reset_baseline(reset_inventory=True)
+            pipeline.live_replay = False
             pipeline.source.use_simulator()
-            pipeline.tracker.reset_baseline()
             report = pipeline.run_auto_detect()
             return {"ok": True, "mode": "simulator", "auto_detect": report.model_dump()}
         if req.mode == "stream":
             target_url = (req.target or "").strip() or load_source_config().get("stream_url", "")
             if not target_url:
                 raise ValueError("Bitte eine Kamera-URL (z. B. http://192.168.x.x:8080/mjpeg) oder '0' eingeben.")
-            pipeline.source.use_stream(target_url)
+            connect_camera(target_url)
             save_source_config(stream_url=target_url, default_mode="stream")
-            pipeline.tracker.reset_baseline()
-            report = pipeline.run_auto_detect()
-            return {"ok": True, "mode": "stream", "target": target_url, "auto_detect": report.model_dump()}
+            return {"ok": True, "mode": "stream", "target": target_url}
         if req.mode == "file":
             if not req.target:
                 raise ValueError("Bitte einen Dateipfad angeben.")
@@ -811,6 +841,13 @@ async def switch_source(req: SourceRequest):
                 if in_uploads.exists():
                     candidate = in_uploads
             pipeline.source.use_file(str(candidate))
+            pipeline.tracker.reset_baseline(reset_inventory=True)
+            pipeline.live_replay = candidate.name.startswith("maxim_live_match_")
+            if pipeline.live_replay:
+                pipeline.calibrator.load()
+                pipeline._last_frame_shape = None
+                pipeline._table_calibrated = True
+                return {"ok": True, "mode": "file", "target": candidate.name}
             pipeline.tracker.reset_baseline()
             report = pipeline.run_auto_detect()
             return {"ok": True, "mode": "file", "target": candidate.name, "auto_detect": report.model_dump()}
@@ -827,10 +864,8 @@ async def upload_video(file: UploadFile = File(...)):
     content = await file.read()
     dest.write_bytes(content)
     try:
-        pipeline.source.use_file(str(dest))
-        pipeline.tracker.reset_baseline()
-        report = pipeline.run_auto_detect()
-        return {"ok": True, "file": safe_name, "auto_detect": report.model_dump()}
+        result = await asyncio.to_thread(switch_source, SourceRequest(mode="file", target=str(dest)))
+        return {**result, "file": safe_name}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -873,7 +908,7 @@ async def reset_baseline():
 
 async def _mjpeg_generator(view: str):
     while True:
-        jpg = pipeline.get_jpeg(view)
+        jpg = await asyncio.to_thread(pipeline.get_jpeg, view)
         if jpg is not None:
             yield (
                 b"--frame\r\n"
@@ -885,21 +920,12 @@ async def _mjpeg_generator(view: str):
 @app.get("/api/snapshot/{view}")
 async def snapshot_frame(view: str):
     """Returns a single clean JPEG snapshot (zero extra phone Wi-Fi load) for dataset recording & debugging."""
-    import cv2
-
-    with pipeline._lock:
-        if view == "raw_clean":
-            frame = pipeline.latest_raw
-        elif view == "warped_clean":
-            frame = pipeline.latest_warped
-        else:
-            raise HTTPException(status_code=404, detail="View muss 'raw_clean' oder 'warped_clean' sein.")
-        if frame is None:
-            raise HTTPException(status_code=503, detail="Noch kein Frame verfügbar.")
-        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
-        if not ok:
-            raise HTTPException(status_code=500, detail="JPEG-Encoding fehlgeschlagen.")
-        return Response(content=buf.tobytes(), media_type="image/jpeg")
+    if view not in ("raw_clean", "warped_clean"):
+        raise HTTPException(404, "Ungültige Ansicht")
+    data = await asyncio.to_thread(pipeline.get_jpeg, view)
+    if not data:
+        raise HTTPException(503, "Noch kein Bild verfügbar")
+    return Response(content=data, media_type="image/jpeg")
 
 
 @app.get("/stream/{view}")
@@ -933,6 +959,7 @@ async def websocket_endpoint(ws: WebSocket):
                     "version": match_store.version,
                     "state": synced_state,
                     "initial": True,
+                    "server_rules": True,
                 }
             )
         )
@@ -965,30 +992,74 @@ async def websocket_endpoint(ws: WebSocket):
                 if req_mode in ("auto", "snooker", "8ball", "pyramid"):
                     pipeline.set_game_mode(req_mode)
             elif action == "set_paused":
-                pipeline.set_paused(bool(msg.get("paused", False)))
-            elif action == "sync_match":
+                with pipeline.frame_lock:
+                    pipeline.set_paused(bool(msg.get("paused", False)))
+                    if not pipeline.paused:
+                        session.review = ""
+            elif action == "lock_rack":
+                try:
+                    await lock_rack()
+                except HTTPException as exc:
+                    await ws.send_json(match_message(error=exc.detail))
+            elif action in ("manual_shot", "undo_turn", "sync_match", "respot_confirm"):
+                error = None
                 reset_rack = bool(msg.get("reset_rack", False))
-                shot_id = msg.get("shot_id")
-                sender_id = msg.get("sender_id")
-                if reset_rack:
-                    if pipeline.game_mode_selection == "auto":
-                        pipeline._needs_game_mode_detect = True
-                    pipeline.reset_baseline(
-                        "Neues Spiel gestartet – Rack & Inventar zurückgesetzt",
-                        reset_inventory=True,
-                    )
-                ver = match_store.update(msg.get("state"), shot_id=shot_id)
-                if ver is not None:
-                    await ws_manager.broadcast_json(
-                        {
-                            "type": "match_state",
-                            "version": ver,
-                            "state": match_store.state,
-                            "sender_id": sender_id,
-                            "reset_rack": reset_rack,
-                        },
-                        exclude=ws,
-                    )
+                try:
+                    with pipeline.frame_lock:
+                        if session.rack and "version" not in msg and not reset_rack:
+                            raise ValueError("Bitte Scoreboard neu laden")
+                        if msg.get("version", match_store.version) != match_store.version:
+                            raise ValueError("Spielstand wurde geändert. Bitte erneut versuchen.")
+                        if action == "undo_turn":
+                            session.undo()
+                        elif action == "manual_shot":
+                            ball = msg.get("ball")
+                            session.score(new_id("manual"), [{"ball": ball}] if ball else [],
+                                          shooter=msg.get("shooter"))
+                        elif action == "respot_confirm" and session.rack:
+                            state = deepcopy(match_store.state)
+                            state["rack"]["pending"] = []
+                            if state.get("snookerState"):
+                                state["snookerState"]["pendingRespots"] = []
+                            session.commit(state, reset=True)
+                        elif action == "sync_match":
+                            incoming = msg.get("state")
+                            if not isinstance(incoming, dict) or msg.get("shot_id"):
+                                raise ValueError("Kamerastöße werden am Server gewertet")
+                            if reset_rack:
+                                if "version" not in msg and session.rack:
+                                    raise ValueError("Bitte Scoreboard neu laden")
+                                state = match_store.state.copy()
+                                state.pop("rack", None)
+                                state.update({k: incoming[k] for k in state if k in incoming})
+                                if state["gameMode"] != pipeline.tracker.game_mode:
+                                    raise ValueError("Spielmodus zuerst am Tisch wählen")
+                                match_store.commit(state)
+                                pipeline._stable_rack = 0
+                                session.review = ""
+                                pipeline.reset_baseline("Neues Spiel", reset_inventory=True)
+                            else:
+                                if session.rack:
+                                    if session.rack["mode"] == "8ball" and isinstance(incoming.get("pool8State"), dict):
+                                        pool = deepcopy(match_store.state["pool8State"])
+                                        change = incoming["pool8State"]
+                                        for a, b in zip(pool["teams"], change.get("teams", [])):
+                                            a["name"] = str(b.get("name", a["name"]))[:60]
+                                        if change.get("activeTeamIdx") in (0, 1):
+                                            pool["activeTeamIdx"] = change["activeTeamIdx"]
+                                        incoming["pool8State"] = pool
+                                    else:
+                                        incoming.pop("pool8State", None)
+                                    for key in ("events", "turnHistory", "snookerState", "gameMode"):
+                                        incoming.pop(key, None)
+                                match_store.update(incoming)
+                except (ValueError, KeyError) as exc:
+                    error = str(exc)
+                if error:
+                    await ws.send_json(match_message(error=error))
+                elif action == "sync_match":
+                    await ws_manager.broadcast_json(match_message(sender_id=msg.get("sender_id"),
+                        reset_rack=reset_rack), exclude=ws if "version" not in msg else None)
             elif action == "ping":
                 await ws.send_text(json.dumps({"type": "pong"}))
     except WebSocketDisconnect:

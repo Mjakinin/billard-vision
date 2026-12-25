@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import urllib.request
 from pathlib import Path
 from typing import Literal, Optional
@@ -36,6 +37,36 @@ class VideoSourceManager:
         self._grab_stop = threading.Event()
         self._grab_thread: Optional[threading.Thread] = None
         self._latest_stream_frame: Optional[np.ndarray] = None
+        self._previous_stream_frame = None
+        self.frame_time = 0.0
+        self.last_received = 0.0
+        self._previous_jpeg = None
+
+    def _publish_frame(self, frame: np.ndarray) -> None:
+        self._latest_stream_frame = frame
+        self.last_received = time.monotonic()
+        self.last_error = None
+
+    def _publish_jpeg(self, jpg: bytes) -> None:
+        # Screen Stream repeats the last identical JPEG when the camera freezes.
+        if jpg == self._previous_jpeg:
+            return
+        frame = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is not None and frame.size:
+            with self._lock:
+                if threading.current_thread() is self._grab_thread:
+                    self._previous_jpeg = jpg
+                    self._publish_frame(frame)
+
+    def fresh_frame(self) -> bool:
+        """Consume a publication only once. The capture thread replaces whole arrays."""
+        if self.mode != "stream":
+            return True
+        with self._lock:
+            if time.monotonic() - self.last_received > 2.0:
+                self.last_error = "Kein aktuelles Kamerabild – Wertung angehalten"
+                return False
+            return self._latest_stream_frame is not self._previous_stream_frame
 
     def _stop_grabber(self) -> None:
         self._grab_stop.set()
@@ -44,6 +75,9 @@ class VideoSourceManager:
         if t is not None and t.is_alive() and t is not threading.current_thread():
             t.join(timeout=1.5)
         self._latest_stream_frame = None
+        self._previous_stream_frame = None
+        self._previous_jpeg = None
+        self.just_looped = False
 
     def _release_cap_unlocked(self) -> None:
         if self._cap is not None:
@@ -59,14 +93,14 @@ class VideoSourceManager:
         so dynamic resolution transitions (e.g. 512x512 Screen Stream standby -> 540x1196 / 1080x2400
         live camera) NEVER get squashed into the initial standby dimensions, with automatic reconnect!
         """
-        while not self._grab_stop.is_set():
+        while threading.current_thread() is self._grab_thread and not self._grab_stop.is_set():
             resp = None
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "SnookerVision/1.0"})
                 resp = urllib.request.urlopen(req, timeout=5.0)
                 buf = bytearray()
-                while not self._grab_stop.is_set():
-                    chunk = resp.read(16384)
+                while threading.current_thread() is self._grab_thread and not self._grab_stop.is_set():
+                    chunk = resp.read1(65536)
                     if not chunk:
                         break
                     buf.extend(chunk)
@@ -76,12 +110,7 @@ class VideoSourceManager:
                         start = buf.rfind(b"\xff\xd8", 0, last_end)
                         if start != -1:
                             jpg = bytes(buf[start : last_end + 2])
-                            arr = np.frombuffer(jpg, dtype=np.uint8)
-                            frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-                            if frame is not None and frame.size > 0:
-                                with self._lock:
-                                    self._latest_stream_frame = frame
-                                    self.last_error = None
+                            self._publish_jpeg(jpg)
                         del buf[: last_end + 2]
                     elif len(buf) > 2_000_000:
                         buf.clear()
@@ -106,7 +135,7 @@ class VideoSourceManager:
                 return None
             buf = bytearray()
             for _ in range(96):
-                chunk = resp.read(16384)
+                chunk = resp.read1(65536)
                 if not chunk:
                     break
                 buf.extend(chunk)
@@ -142,8 +171,7 @@ class VideoSourceManager:
             if ok and frame is not None:
                 fail_streak = 0
                 with self._lock:
-                    self._latest_stream_frame = frame
-                    self.last_error = None
+                    self._publish_frame(frame)
             else:
                 fail_streak += 1
                 with self._lock:
@@ -258,7 +286,7 @@ class VideoSourceManager:
             self.stream_url = str(chosen_target)
             self.source_label = f"Kamera: {chosen_target}"
             self.last_error = None
-            self._latest_stream_frame = first_frame
+            self._publish_frame(first_frame)
             self._last_frame = first_frame
             self._grab_stop.clear()
             if use_native_mjpeg:
@@ -286,7 +314,9 @@ class VideoSourceManager:
 
             if self.mode == "stream":
                 if self._latest_stream_frame is not None:
-                    frame = self._latest_stream_frame.copy()
+                    self._previous_stream_frame = self._latest_stream_frame
+                    self.frame_time = self.last_received
+                    frame = self._latest_stream_frame
                     self._last_frame = frame
                     return frame
                 if self._last_frame is not None:
@@ -303,6 +333,8 @@ class VideoSourceManager:
                 if ok and frame is not None:
                     self.last_error = None
                     self._last_frame = frame
+                    fps = self._cap.get(cv2.CAP_PROP_FPS) or 24.0
+                    self.frame_time = self._cap.get(cv2.CAP_PROP_POS_FRAMES) / fps
                     return frame
                 self.last_error = "Kein Kamerabild empfangen – versuche erneut …"
 

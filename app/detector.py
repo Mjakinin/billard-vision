@@ -1368,6 +1368,7 @@ class CustomWarpedYOLODetector:
         calibrator: TableCalibrator,
         hand_mask: Optional[np.ndarray] = None,
         game_mode: GameMode = "snooker",
+        lab_frame: Optional[np.ndarray] = None,
     ) -> Tuple[List[DetectedBall], List[BallAppearance]]:
         if not self.available or self._model is None or warped_frame is None:
             return [], []
@@ -1394,7 +1395,7 @@ class CustomWarpedYOLODetector:
         confs = boxes.conf.cpu().numpy()
         cls_ids = boxes.cls.cpu().numpy().astype(int)
 
-        lab_w = cv2.cvtColor(warped_frame, cv2.COLOR_BGR2LAB)
+        lab_w = lab_frame if lab_frame is not None else cv2.cvtColor(warped_frame, cv2.COLOR_BGR2LAB)
         hsv_w = cv2.cvtColor(warped_frame, cv2.COLOR_BGR2HSV)
 
         # Group overlapping class predictions belonging to the SAME physical ball (dist < 13.5px)
@@ -1576,13 +1577,14 @@ class DetectorManager:
         warped_frame: Optional[np.ndarray] = None,
         hand_mask: Optional[np.ndarray] = None,
         obstructed: bool = False,
+        lab_frame: Optional[np.ndarray] = None,
     ) -> Tuple[List[DetectedBall], List[BallAppearance]]:
         t0 = time.perf_counter()
         if source_mode == "simulator":
             # Built-in 2D simulator uses crisp synthetic OpenCV circles -> OpenCV Raw detects 100% cleanly!
             balls, apps = self.opencv.detect_raw_with_appearances(raw_frame, calibrator, game_mode)
         elif (
-            source_mode == "stream"
+            source_mode in ("stream", "replay")
             and self.backend in ("yolo", "yolo_snooker")
             and warped_frame is not None
             and self.custom_yolo_snooker.available
@@ -1592,7 +1594,7 @@ class DetectorManager:
             )
         ):
             balls, apps = self.custom_yolo_snooker.detect_warped_with_appearances(
-                warped_frame, calibrator, hand_mask=hand_mask, game_mode=game_mode
+                warped_frame, calibrator, hand_mask=hand_mask, game_mode=game_mode, lab_frame=lab_frame
             )
         elif self.backend == "yolo" and self.yolo_pool.available:
             balls, apps = self.yolo_pool.detect_raw_with_appearances(
@@ -1616,7 +1618,7 @@ class DetectorManager:
             balls, apps = self.opencv.detect_raw_with_appearances(raw_frame, calibrator, game_mode)
 
         if (
-            source_mode == "stream"
+            source_mode in ("stream", "replay")
             and game_mode == "8ball"
             and warped_frame is not None
             and self.ball_cls_nn.available

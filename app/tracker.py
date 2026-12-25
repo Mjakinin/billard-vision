@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
+from scipy.optimize import linear_sum_assignment
 
 from app.classifier import GlobalBallAssigner, label_and_category
 from app.models import (
@@ -192,6 +193,11 @@ class ShotAndPocketTracker:
 
     def __init__(self, settle_frames: int = 14, game_mode: GameMode = "snooker") -> None:
         self.settle_frames = settle_frames
+        self.require_cue = False
+        self.external_rules = False
+        self._shot_start_positions = []
+        self._last_frame_time = None
+        self._quiet_since = None
         self.game_mode: GameMode = game_mode
         self.assigner = GlobalBallAssigner(game_mode=game_mode)
         self.state: str = "IDLE"  # IDLE | SHOT_IN_PROGRESS | SETTLING
@@ -221,7 +227,8 @@ class ShotAndPocketTracker:
     def set_game_mode(self, mode: GameMode) -> None:
         self.game_mode = mode
         self.assigner.reset(mode)
-        self.reset_baseline(reset_inventory=True)
+        self.reset_baseline()
+        self._pending_respots.clear()
 
     def reset_baseline(self, reset_inventory: bool = False) -> None:
         """Resets snapshot cleanly (e.g. after Undo, video loop, or new rack setup)."""
@@ -231,7 +238,8 @@ class ShotAndPocketTracker:
         self._motion_streak = 0
         self._shot_disappearances.clear()
         self._shot_midtable_losses.clear()
-        self._pending_respots.clear()
+        self._quiet_since = None
+        self._last_frame_time = None
         self._shot_had_obstruction = False
         self._shot_had_hand = False
         self._shot_free_rolling_frames = 0
@@ -242,10 +250,13 @@ class ShotAndPocketTracker:
         self._prev_hand_mask = None
         self._dynamic_hand_cooldown = 0
         self._baseline_ready = False
+        self._baseline_counts = {}
+        self._baseline_positions = []
         self.tracks.clear()
         self._prev_gray = None
         if reset_inventory:
             self.assigner.reset(self.game_mode)
+            self._pending_respots.clear()
 
     def _nearest_pocket(
         self, x: float, y: float, pockets: List[PocketZone]
@@ -283,7 +294,8 @@ class ShotAndPocketTracker:
                 best_p = p
         if best_score >= 1e8:
             return self._nearest_pocket(x, y, pockets)
-        return best_p, math.hypot(best_p.x - x, best_p.y - y)
+        # Distance from pocket centre to the forward ray, not distance travelled.
+        return best_p, abs((best_p.x - x) * (-uy) + (best_p.y - y) * ux)
 
     def _frame_motion_ratio(
         self, warped: np.ndarray, config: CalibrationConfig
@@ -400,6 +412,9 @@ class ShotAndPocketTracker:
             temporarily_excluded=temp_excluded if temp_excluded else None,
             previous_assignments=prev_assigns if prev_assigns else None,
         )
+        for tid in active_beliefs.keys() - assignments.keys():
+            self.tracks[tid].assigned_color = "unknown"
+            self.tracks[tid].assigned_conf = 0.0
         for tid, (ball_id, conf) in assignments.items():
             tr = self.tracks[tid]
             tr.assigned_color = ball_id
@@ -618,7 +633,7 @@ class ShotAndPocketTracker:
             chosen_pocket, chosen_dist = (
                 (pocket, pdist) if pdist <= raw_dist else (raw_pocket, raw_dist)
             )
-            if tr.ever_near_pocket is not None and tr.last_pocket_dist < chosen_dist:
+            if tr.ever_near_pocket is not None and raw_dist < 80 and tr.last_pocket_dist < chosen_dist:
                 chosen_pocket = tr.ever_near_pocket
                 chosen_dist = tr.last_pocket_dist
 
@@ -633,6 +648,11 @@ class ShotAndPocketTracker:
             else:
                 max_miss = 8
 
+            if self.assigner.locked and not record_disappearances and tr.is_locked and tr.speed < 2:
+                # A stationary occlusion keeps its identity until the table is visible.
+                if self._ball_inside_mask(tr.x, tr.y, hand_mask):
+                    tr.missed_frames = min(tr.missed_frames, 3)
+                    continue
             if tr.missed_frames >= max_miss:
                 to_remove.append(tid)
                 in_hand_static = self._ball_inside_mask(tr.x, tr.y, hand_mask) and tr.speed < 2.5
@@ -643,7 +663,7 @@ class ShotAndPocketTracker:
                     and not tr.spawned_in_hand
                     and not in_hand_static
                 ):
-                    if chosen_dist <= eff_pr * 3.0:
+                    if chosen_dist <= eff_pr * (1.55 if self.require_cue else 3.0):
                         self._shot_disappearances.append(
                             DisappearedTrack(
                                 track_id=tr.track_id,
@@ -692,7 +712,7 @@ class ShotAndPocketTracker:
             tid = det_to_tid.get(di)
             if tid is not None and tid in self.tracks:
                 tr = self.tracks[tid]
-                if tr.seen_frames < 2 and det.confidence < 0.50:
+                if tr.stable_color == "unknown" or (tr.seen_frames < 2 and det.confidence < 0.50):
                     continue
                 lbl, cat = label_and_category(tr.stable_color)
                 det.track_id = tid
@@ -712,7 +732,7 @@ class ShotAndPocketTracker:
                 output.append(det)
 
         for tid, tr in self.tracks.items():
-            if tid in emitted_tids:
+            if tid in emitted_tids or tr.stable_color == "unknown":
                 continue
             max_hold = 6 if not record_disappearances else 2
             if (
@@ -747,7 +767,7 @@ class ShotAndPocketTracker:
     ) -> Dict[str, int]:
         counts: Dict[str, int] = {}
         for tr in self.tracks.values():
-            if tr.spawned_in_hand:
+            if tr.spawned_in_hand or tr.stable_color == "unknown":
                 continue
             min_seen = 2 if include_pocket_edge else (6 if tr.spawned_near_pocket else 2)
             visible = tr.missed_frames == 0 and tr.seen_frames >= min_seen
@@ -761,43 +781,25 @@ class ShotAndPocketTracker:
         return [
             (tr.stable_color, tr.x, tr.y)
             for tr in self.tracks.values()
-            if not tr.spawned_in_hand
+            if not tr.spawned_in_hand and tr.stable_color != "unknown"
             and tr.missed_frames == 0
             and tr.seen_frames >= (6 if tr.spawned_near_pocket else 2)
         ]
 
-    def _max_displacement_from_baseline(self) -> float:
-        """
-        Color-agnostic physical displacement from pre-shot baseline positions.
-        Matches each pre-shot ball to the nearest post-shot ball of ANY color so a
-        label flip (e.g. 5 Orange -> 13 Orange) NEVER fabricates a fake 999px shot!
-        """
-        cur = self._current_positions()
-        if not self._baseline_positions or not cur:
-            return 0.0
-        # Only count physical displacement of balls that actually rolled away (ignore 1-ball occlusion
-        # if no track rolled during the shot by capping unmatched baseline balls when travel is tiny)
-        disps: List[float] = []
-        for _, bx, by in self._baseline_positions:
-            nearest = min(math.hypot(cx - bx, cy - by) for _, cx, cy in cur)
-            disps.append(nearest)
-        return max(disps) if disps else 0.0
+    def _surviving_balls_max_shift(self, cur_positions: List[Tuple[str, float, float]]) -> float:
+        """One-to-one geometry, independent of temporary colour changes.
 
-    def _surviving_balls_max_shift(
-        self, cur_positions: List[Tuple[str, float, float]]
-    ) -> float:
-        """
-        Measures how far the most-moved SURVIVING ball shifted relative to pre-shot baseline.
-        When a player only waves/holds a cue stick over the table without hitting any ball,
-        every surviving ball stays at the exact same (x, y) -> shift < 4px!
+        Unmatched rows/columns may be occluded or potted. Two neighbouring
+        balls may never both claim the same starting position.
         """
         if not self._baseline_positions or not cur_positions:
             return 0.0
-        shifts = [
-            min(math.hypot(cx - bx, cy - by) for _, bx, by in self._baseline_positions)
-            for _, cx, cy in cur_positions
-        ]
-        return max(shifts) if shifts else 0.0
+        distances = np.array([
+            [math.hypot(x - bx, y - by) for _, bx, by in self._baseline_positions]
+            for _, x, y in cur_positions
+        ])
+        rows, cols = linear_sum_assignment(distances)
+        return float(distances[rows, cols].max())
 
     def _has_touching_neighbor(
         self, x: float, y: float, cur_positions: List[Tuple[str, float, float]], radius_px: float = 26.0
@@ -842,6 +844,7 @@ class ShotAndPocketTracker:
                 for d in self._shot_disappearances
                 if d.color == color
                 and d.track_id not in used_disappear_ids
+                and (not self.require_cue or d.shot_travel >= 3.0 or math.hypot(d.vx, d.vy) > 1.8)
                 # Guard against touching-ball occlusion (e.g. 14 resting right beside white cue ball!):
                 # if a slow/stationary track disappeared outside the immediate pocket mouth AND another
                 # visible ball sits right next to it, it was merged/occluded — NOT potted!
@@ -859,6 +862,7 @@ class ShotAndPocketTracker:
                 if d.color == color
                 and d.track_id not in used_midtable_ids
                 and math.hypot(d.vx, d.vy) >= 3.5
+                and (not self.require_cue or (d.pocket_dist <= 36.0 and d.was_locked))
             ]
             matching_mid.sort(key=lambda d: d.pocket_dist)
 
@@ -874,7 +878,7 @@ class ShotAndPocketTracker:
                     used_midtable_ids.add(chosen_mid.track_id)
                     fast_shot_budget -= 1
                     confirmed_pots.append((color, chosen_mid.pocket))
-                elif total_post < total_pre:
+                elif total_post < total_pre and not self.require_cue:
                     pre_pts = [(bx, by) for cc, bx, by in self._baseline_positions if cc == color]
                     cur_pts = [(cx, cy) for cc, cx, cy in cur_positions if cc == color]
                     if pre_pts:
@@ -894,7 +898,6 @@ class ShotAndPocketTracker:
                             if fast_shot_budget > 0:
                                 fast_shot_budget -= 1
 
-        displacement = self._max_displacement_from_baseline()
         surviving_shift = self._surviving_balls_max_shift(cur_positions)
         cue_key = "pyramid_cue" if self.game_mode == "pyramid" else "white"
         cue_potted = any(c == cue_key for c, _ in confirmed_pots)
@@ -963,7 +966,7 @@ class ShotAndPocketTracker:
         # 2. A human hand moved/placed/respotted a ball manually (Ball-in-Hand / Strafball / Respot)
         #    so no ball ever rolled freely across open baize (`free_rolling_frames < 2`)!
         if not confirmed_pots and (
-            displacement < 18.0
+            surviving_shift < 18.0
             or self._shot_max_travel < 22.0
             or (self._shot_had_hand and self._shot_free_rolling_frames < 2)
             or (self._shot_had_obstruction and self._shot_free_rolling_frames < 3)
@@ -992,9 +995,10 @@ class ShotAndPocketTracker:
                 and color in snooker_colors
                 and (reds_on_table is not None and reds_on_table > 0)
             )
-            if needs_respot:
-                self._pending_respots.add(color)
-            self.assigner.mark_potted(color, reds_on_table=reds_on_table)
+            if not self.external_rules:
+                if needs_respot:
+                    self._pending_respots.add(color)
+                self.assigner.mark_potted(color, reds_on_table=reds_on_table)
             lbl = BALL_LABELS_DE.get(color, color)
             cat = BALL_CATEGORIES.get(color, self.game_mode)
             pts = BALL_POINTS.get(color, 1)
@@ -1067,7 +1071,12 @@ class ShotAndPocketTracker:
         config: CalibrationConfig,
         health: TableHealth,
         hand_mask: Optional[np.ndarray] = None,
+        frame_time: Optional[float] = None,
     ) -> Tuple[List[DetectedBall], List[VisionEvent]]:
+        if frame_time is not None:
+            if self._last_frame_time is not None and frame_time - self._last_frame_time > 1.0:
+                self.reset_baseline()
+            self._last_frame_time = frame_time
         events: List[VisionEvent] = []
         motion_ratio = self._frame_motion_ratio(warped_frame, config)
 
@@ -1076,7 +1085,8 @@ class ShotAndPocketTracker:
                 self._shot_had_obstruction = True
                 self._shot_had_hand = True
                 self._calm_streak = 0
-            return detections, events
+            self._quiet_since = None
+            return [], events
 
         record_dis = self.state in ("SHOT_IN_PROGRESS", "SETTLING")
         tracked = self._update_tracks(
@@ -1100,7 +1110,7 @@ class ShotAndPocketTracker:
         # Compute both overall ball speed and "free-rolling" directional motion (balls NOT carried by a hand!):
         # Requiring directional EMA speed > 2.6 AND net displacement >= 8px from resting anchor kills
         # in-place cluster oscillations (e.g. y = 268 <-> 272 -> net 0.3px!) while catching real shots!
-        visible_tracks = [tr for tr in self.tracks.values() if tr.missed_frames == 0]
+        visible_tracks = [tr for tr in self.tracks.values() if tr.missed_frames == 0 and tr.stable_color != "unknown"]
         max_speed = max((tr.speed for tr in visible_tracks), default=0.0)
         free_inst_speeds = [
             tr.inst_speed
@@ -1173,7 +1183,18 @@ class ShotAndPocketTracker:
             self._respot_cooldown == 0
             and ((self._post_shot_cooldown == 0) or (max_free_inst_speed > 9.5) or (cue_teleported_disp >= 45.0))
         )
+        if self.require_cue and self.game_mode in ("snooker", "8ball"):
+            real_free_roller = any(
+                tr.stable_color == "white" and not tr.spawned_in_hand and _is_real_roller(tr)
+                for tr in visible_tracks
+            )
+            # A return from ball-in-hand or a static jump under an arm is not a stroke.
+            if self._pending_respots:
+                real_free_roller = False
+                cue_teleported_disp = 0.0
         shot_start_moving = (real_free_roller or cue_teleported_disp >= 45.0) and cooldown_ok
+        if self.require_cue and not self.assigner.locked:
+            shot_start_moving = False
         # Once a shot is already in progress, keep tracking until all balls settle:
         # Use 2.8 px/frame + consistent_dir hysteresis in SETTLING so a single 1-frame 2.5px box
         # twitch on a stationary ball NEVER resets SETTLING back to SHOT_IN_PROGRESS!
@@ -1188,6 +1209,7 @@ class ShotAndPocketTracker:
                 self._motion_streak += 1
                 if self._motion_streak >= 1:
                     self.state = "SHOT_IN_PROGRESS"
+                    self._shot_start_positions = list(self._baseline_positions)
                     self._active_shot_id = new_id("shot")
                     self._calm_streak = 0
                     self._shot_disappearances.clear()
@@ -1216,23 +1238,31 @@ class ShotAndPocketTracker:
                         self._baseline_counts.get(c, 0) == 0 and stable_counts.get(c, 0) > 0
                         for c in snooker_singletons
                     ):
-                        self._respot_cooldown = 28
+                        self._respot_cooldown = 6 if self.require_cue else 28
                     # Wait until any moving arm settles before overwriting baseline if balls are temporarily covered
                     covered_missing = (
                         (health.hand_detected or self._dynamic_hand_cooldown > 0)
                         and self._baseline_ready
                         and sum(stable_counts.values()) < sum(self._baseline_counts.values())
                     )
+                    if self.assigner.locked:
+                        covered_missing |= any(stable_counts.get(c, 0) < n for c, n in self.assigner.remaining.items()
+                                               if c not in self._pending_respots)
                     if not covered_missing and self._dynamic_hand_cooldown == 0:
                         self._baseline_counts = stable_counts
                         self._baseline_positions = self._current_positions()
                         self._baseline_ready = True
                     # Detect when a forgotten or expected Snooker colored ball has been placed back
                     if self._pending_respots:
-                        returned = [c for c in list(self._pending_respots) if stable_counts.get(c, 0) > 0]
+                        returned = [c for c in self._pending_respots if stable_counts.get(c, 0) > 0
+                                    and (not self.assigner.locked or any(
+                                        t.stable_color == c and t.missed_frames == 0 and t.seen_frames >= 5
+                                        and t.speed < 1.8 and t.last_obs_probs.get(c, 0) > 0.55
+                                        and not self._ball_inside_mask(t.x, t.y, hand_mask)
+                                        for t in self.tracks.values()))]
                         for c in returned:
                             self._pending_respots.discard(c)
-                            self._respot_cooldown = 28
+                            self._respot_cooldown = 6 if self.require_cue else 28
                             lbl = BALL_LABELS_DE.get(c, c)
                             events.append(
                                 VisionEvent(
@@ -1257,6 +1287,8 @@ class ShotAndPocketTracker:
             if max_free_inst_speed > 3.2:
                 self._shot_free_rolling_frames += 1
             if not is_moving:
+                if not self._calm_streak:
+                    self._quiet_since = frame_time
                 self._calm_streak += 1
                 if self._calm_streak >= 3:
                     self.state = "SETTLING"
@@ -1276,7 +1308,11 @@ class ShotAndPocketTracker:
                 self._calm_streak = 0
             else:
                 self._calm_streak += 1
-                if self._calm_streak >= self.settle_frames:
+                if frame_time is not None and self._quiet_since is None:
+                    self._quiet_since = frame_time
+                quiet = (self._calm_streak >= self.settle_frames if frame_time is None
+                         else self._calm_streak >= 4 and frame_time - self._quiet_since >= 0.27)
+                if quiet:
                     settled_events = self._evaluate_settled_shot(config)
                     events.extend(settled_events)
                     if any(e.type == "shot_ended" for e in settled_events):

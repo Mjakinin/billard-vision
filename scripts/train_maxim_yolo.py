@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import random
 import shutil
 import time
 from pathlib import Path
@@ -43,10 +42,11 @@ def build_yolo_dataset() -> tuple[Path, int, int]:
     if not META_PATH.exists():
         raise RuntimeError("Noch keine gelabelten Bilder gefunden.")
     meta: Dict[str, dict] = json.loads(META_PATH.read_text(encoding="utf-8"))
+    holdout = set(json.loads((ROOT / "scripts" / "holdout.json").read_text()))
     verified = [
         (item_id, item)
         for item_id, item in meta.items()
-        if item.get("verified") and (DATA_DIR / "images" / f"{item_id}.jpg").exists()
+        if item_id not in holdout and item.get("verified") and (DATA_DIR / "images" / f"{item_id}.jpg").exists()
     ]
     if len(verified) < 8:
         raise RuntimeError(
@@ -59,13 +59,21 @@ def build_yolo_dataset() -> tuple[Path, int, int]:
         (EXPORT_DIR / "images" / split).mkdir(parents=True, exist_ok=True)
         (EXPORT_DIR / "labels" / split).mkdir(parents=True, exist_ok=True)
 
-    rng = random.Random(42)
-    rng.shuffle(verified)
-    n_val = max(2, min(8, int(round(len(verified) * 0.18))))
-    val_items = verified[:n_val]
-    train_items = verified[n_val:]
-    if not train_items:
-        train_items = verified
+    # Keep neighbouring captures from the same table setup together.
+    verified.sort(key=lambda pair: pair[0])
+    sessions = []
+    previous_ms = None
+    for pair in verified:
+        ms = int(pair[0].split("_")[-1])
+        if previous_ms is None or ms - previous_ms > 180_000:
+            sessions.append([])
+        sessions[-1].append(pair)
+        previous_ms = ms
+    if len(sessions) < 2:
+        raise RuntimeError("Für die Validierung eine zweite Aufnahmeserie mit mehr als 3 Minuten Abstand anlegen.")
+    target = round(len(verified) * 0.18)
+    val_items = min(sessions, key=lambda group: abs(len(group) - target))
+    train_items = [pair for group in sessions if group is not val_items for pair in group]
 
     def _export_split(items: List[tuple[str, dict]], split: str) -> None:
         for item_id, item in items:

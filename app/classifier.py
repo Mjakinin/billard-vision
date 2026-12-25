@@ -641,12 +641,23 @@ class GlobalBallAssigner:
         self.game_mode: GameMode = game_mode
         self.remaining: Dict[str, int] = dict(GAME_INVENTORIES[game_mode])
         self.potted: List[str] = []
+        self.locked = False
+
+    def lock(self, counts: Dict[str, int]) -> None:
+        maximum = GAME_INVENTORIES[self.game_mode]
+        if not counts or any(k not in maximum or type(v) is not int or not 0 <= v <= maximum[k]
+                             for k, v in counts.items()):
+            raise ValueError("Ungültiger Kugelbestand")
+        self.remaining = {k: counts.get(k, 0) for k in maximum}
+        self.locked = True
+
 
     def reset(self, game_mode: Optional[GameMode] = None) -> None:
         if game_mode is not None:
             self.game_mode = game_mode
         self.remaining = dict(GAME_INVENTORIES[self.game_mode])
         self.potted.clear()
+        self.locked = False
 
     def mark_potted(self, ball_id: str, reds_on_table: Optional[int] = None) -> None:
         # Cue ball respots in Snooker & 8-Ball, so keep cue slot available!
@@ -717,13 +728,6 @@ class GlobalBallAssigner:
         for ball_id, count in avail.items():
             slots.extend([ball_id] * max(0, count))
 
-        # Safety: if more tracks exist than remaining slots (e.g. user manually reset balls without clicking reset),
-        # fall back to full inventory minus in-flight disappearances
-        if len(track_ids) > len(slots) and not temporarily_excluded:
-            slots = []
-            for ball_id, count in GAME_INVENTORIES[self.game_mode].items():
-                slots.extend([ball_id] * count)
-
         n_tracks = len(track_ids)
         n_slots = len(slots)
 
@@ -733,11 +737,8 @@ class GlobalBallAssigner:
             if min_slot_prob is None
             else min_slot_prob
         )
-        use_reject_cols = eff_min_prob > 0.0
-        extra_cols = n_tracks if use_reject_cols else max(0, n_tracks - n_slots)
-        reject_cost = -math.log(max(eps, eff_min_prob)) if use_reject_cols else -math.log(eps)
-
-        cost = np.full((n_tracks, n_slots + extra_cols), reject_cost, dtype=np.float64)
+        reject_cost = -math.log(max(eps, eff_min_prob))
+        cost = np.full((n_tracks, n_slots + n_tracks), reject_cost, dtype=np.float64)
         for i, tid in enumerate(track_ids):
             belief = track_beliefs[tid]
             prev_info = previous_assignments.get(tid) if previous_assignments else None
@@ -762,41 +763,15 @@ class GlobalBallAssigner:
 
         row_ind, col_ind = linear_sum_assignment(cost)
         assignments: Dict[int, Tuple[str, float]] = {}
-        singleton_ids = {
-            k for k, v in GAME_INVENTORIES[self.game_mode].items() if v == 1
-        }
-        # Reserve singletons that are ALREADY potted or currently disappearing mid-shot
-        # (`avail <= 0`) so an overflow/noise track can NEVER steal a just-potted ball's
-        # identity and erase a real pot!
-        assigned_singletons: set[str] = {
-            k for k in singleton_ids if avail.get(k, 0) <= 0
-        }
-        overflow_rows: List[int] = []
+        # A reject column is a real outcome. Never recycle a potted slot or
+        # force a shadow into a remaining colour just to label every box.
         for r, c in zip(row_ind, col_ind):
+            if c >= n_slots or cost[r, c] >= reject_cost:
+                continue
             tid = track_ids[r]
-            if c < n_slots:
-                chosen = slots[c]
-                prob = float(track_beliefs[tid].get(chosen, 0.2))
-                assignments[tid] = (chosen, round(min(1.0, max(0.1, prob)), 3))
-                if chosen in singleton_ids:
-                    assigned_singletons.add(chosen)
-            else:
-                overflow_rows.append(r)
-
-        # Overflow fallback: NEVER duplicate a strictly unique singleton (especially 'white' or 'eight_8')
-        # that is already held by a stronger track! A second white-looking ball in 8-Ball is a polar-cap stripe.
-        for r in overflow_rows:
-            tid = track_ids[r]
-            belief = track_beliefs[tid]
-            allowed_keys = [k for k in belief if k not in assigned_singletons]
-            if not allowed_keys:
-                allowed_keys = [
-                    k for k in GAME_INVENTORIES[self.game_mode] if k not in assigned_singletons
-                ] or list(belief.keys())
-            best = max(allowed_keys, key=lambda k: belief.get(k, 0.0))
-            assignments[tid] = (best, round(float(belief.get(best, 0.15)), 3))
-            if best in singleton_ids:
-                assigned_singletons.add(best)
+            chosen = slots[c]
+            prob = track_beliefs[tid].get(chosen, 0.0)
+            assignments[tid] = (chosen, round(float(prob), 3))
         return assignments
 
 

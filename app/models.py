@@ -233,6 +233,7 @@ class ColorPrototype(BaseModel):
 
 
 class CalibrationConfig(BaseModel):
+    source_shape: Optional[List[int]] = None
     corners: List[Point2D]
     warped_width: int = 1000
     warped_height: int = 520

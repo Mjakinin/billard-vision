@@ -50,7 +50,19 @@ class VisionPipeline:
         self.source = VideoSourceManager()
         self.target_fps = target_fps
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self.frame_lock = threading.RLock()
+        self.on_evidence = None
+        self.on_ready = None
+        self._jpeg_cache = {}
+        self._hud = "IDLE"
+        self._frame_id = 0
+        self._stable_rack = 0
+        self._previous_counts = None
+        self.live_replay = False
+        self._last_source = None
+        self._invalid_view = False
+        self._stale = False
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -61,9 +73,6 @@ class VisionPipeline:
         self._last_frame_shape: Optional[Tuple[int, int]] = None
         self.latest_raw: Optional[np.ndarray] = None
         self.latest_warped: Optional[np.ndarray] = None
-        self.latest_warped_debug: Optional[np.ndarray] = None
-        self.latest_raw_debug: Optional[np.ndarray] = None
-        self.latest_raw_cropped_debug: Optional[np.ndarray] = None
         self.latest_raw_crop_box: Optional[Tuple[int, int, int, int]] = None
         self.latest_balls: List[DetectedBall] = []
         self.latest_health: TableHealth = TableHealth()
@@ -417,7 +426,9 @@ class VisionPipeline:
         return canvas
 
     def set_game_mode(self, selection: GameModeSelection) -> GameModeReport:
-        with self._lock:
+        with self.frame_lock, self._lock:
+            if self.tracker.assigner.locked:
+                return self.game_mode_report
             self.game_mode_selection = selection
             if selection == "auto":
                 self._needs_game_mode_detect = True
@@ -451,13 +462,21 @@ class VisionPipeline:
 
     def run_auto_detect(self) -> AutoDetectReport:
         frame = self.source.read_frame()
-        report = self.calibrator.auto_detect_table(frame, persist=True)
+        previous = self.calibrator.config.model_copy(deep=True)
+        report = self.calibrator.auto_detect_table(frame, persist=False)
+        if not report.success or (self.source.mode == "stream" and report.status != "ok"):
+            self.calibrator.config = previous
+            self.calibrator._rebuild_homography()
+            return report
+        if self.source.mode == "stream":
+            self.calibrator.config.source_shape = list(frame.shape[:2])
+            self.calibrator.save()
         with self._lock:
             self.latest_raw = frame
             self._last_frame_shape = frame.shape[:2]
             self.latest_auto_report = report
             self._table_calibrated = bool(report.success)
-            if self.game_mode_selection == "auto":
+            if self.game_mode_selection == "auto" and not self.tracker.assigner.locked:
                 _, apps = self.detector.detect_raw_with_appearances(
                     frame, self.calibrator, game_mode=self.tracker.game_mode, source_mode=self.source.mode
                 )
@@ -467,7 +486,7 @@ class VisionPipeline:
                 # Keep watching for auto-mode if the table was currently empty (e.g. calibrated before racking balls!)
                 self._needs_game_mode_detect = not gm_rep.auto_detected
             else:
-                self.tracker.reset_baseline(reset_inventory=True)
+                self.tracker.reset_baseline()
         self._emit_event(
             VisionEvent(
                 type="game_mode",
@@ -504,11 +523,13 @@ class VisionPipeline:
                 warped = self.calibrator.warp(self.latest_raw)
                 self.calibrator._update_baize_lab(warped)
                 self._last_frame_shape = self.latest_raw.shape[:2]
-            self.calibrator.save()
+            if self.source.mode == "stream":
+                self.calibrator.config.source_shape = list(self._last_frame_shape or [])
+                self.calibrator.save()
             self._table_calibrated = True
-            if self.game_mode_selection == "auto":
+            if self.game_mode_selection == "auto" and not self.tracker.assigner.locked:
                 self._needs_game_mode_detect = True
-            self.tracker.reset_baseline(reset_inventory=True)
+            self.tracker.reset_baseline()
             return self.calibrator.config
 
     def set_detector_backend(self, backend: DetectorBackend) -> Dict[str, Any]:
@@ -543,7 +564,8 @@ class VisionPipeline:
     def reset_baseline(
         self, reason: str = "Tisch-Zustand neu eingelesen", reset_inventory: bool = False
     ) -> None:
-        with self._lock:
+        with self.frame_lock, self._lock:
+            self._stable_rack = 0
             self.tracker.reset_baseline(reset_inventory=reset_inventory)
         self._emit_event(
             VisionEvent(
@@ -571,106 +593,105 @@ class VisionPipeline:
         return self.paused
 
     def step_once(self) -> List[VisionEvent]:
+        with self.frame_lock:
+            return self._step()
+
+    def _step(self) -> List[VisionEvent]:
         raw = self.source.read_frame()
+        self._stale = False
         if self.source.just_looped:
             self.tracker.reset_baseline(reset_inventory=True)
 
-        # Recover automatically if phone rotates (portrait <-> landscape) or stream resolution changes!
+        live = self.source.mode == "stream" or self.live_replay
         cur_shape = raw.shape[:2]
-        if self._last_frame_shape is not None and cur_shape != self._last_frame_shape:
+        if self._last_source != self.source.mode:
+            self._last_source = self.source.mode
+            self._stable_rack = 0
+        if self._last_frame_shape is None and (not live or cur_shape != (512, 512)):
             self._last_frame_shape = cur_shape
-            self._table_calibrated = False
-            rep = self.calibrator.auto_detect_table(raw, persist=False)
-            with self._lock:
-                self.latest_auto_report = rep
-                self._table_calibrated = bool(rep.success)
-                self.tracker.reset_baseline(reset_inventory=False)
-        elif self._last_frame_shape is None:
+        changed = self._last_frame_shape != cur_shape
+        if changed and not live:
             self._last_frame_shape = cur_shape
+            self.latest_auto_report = self.calibrator.auto_detect_table(raw, persist=False)
+            self._table_calibrated = self.latest_auto_report.success
+            self.tracker.reset_baseline()
 
         warped = self.calibrator.warp(raw)
-        hand_mask, hand_detected = self.calibrator.detect_hand_mask(raw.shape, warped)
-        health = self.calibrator.check_live_health(raw.shape, warped, hand_detected=hand_detected)
+        lab = cv2.cvtColor(warped, cv2.COLOR_BGR2LAB)
+        hand_mask, hand_detected = self.calibrator.detect_hand_mask(raw.shape, warped, lab)
+        health = self.calibrator.check_live_health(raw.shape, warped, hand_detected, lab)
+        # Android settings and standby can have the same luminance as dark cloth.
+        # Verify green chroma in the playing area, independent of ball detections.
+        sample = warped[70:-70:8, 70:-70:8]
+        blue, green, red = cv2.split(sample)
+        cloth_visible = np.mean((green > red) & (green >= blue) & (green > 18)) > 0.48
+        if live and (changed or not self._table_calibrated or not cloth_visible
+                     or health.baize_coverage < 0.45 or cur_shape == (512, 512)):
+            if not self._invalid_view:
+                if self.tracker.state != "IDLE":
+                    self._emit_event(VisionEvent(type="shot_cancelled", message="Bild unterbrochen"))
+                self.tracker.reset_baseline()
+            self._invalid_view = True
+            health = health.model_copy(update=dict(
+                obstructed=True, level="error",
+                message="Kamerabild prüfen – Wertung gesperrt, Kalibrierung bleibt erhalten"))
+        else:
+            self._invalid_view = False
+        mode = self.tracker.game_mode
+        self.tracker.require_cue = live
+        if self.live_replay and self.tracker._baseline_ready and self._stable_rack >= 8 and not self.tracker.assigner.locked:
+            self.tracker.assigner.lock(self.tracker._current_stable_counts())
+        detections, apps = [], []
+        if not health.obstructed:
+            detections, apps = self.detector.detect_raw_with_appearances(
+                raw, self.calibrator, game_mode=mode,
+                source_mode="replay" if self.live_replay else self.source.mode,
+                warped_frame=warped, hand_mask=hand_mask, obstructed=False, lab_frame=lab)
+        if (self._needs_game_mode_detect and not self.tracker.assigner.locked
+                and self.game_mode_selection == "auto" and not health.hand_detected and len(apps) >= 3):
+            rep = auto_detect_game_mode(apps, self.calibrator.config)
+            if rep.auto_detected:
+                self.game_mode_report = rep
+                self._needs_game_mode_detect = False
+                if rep.active != mode:
+                    self.tracker.set_game_mode(rep.active)
+                    detections = []
+                self._emit_event(VisionEvent(type="game_mode", game_mode=rep.active, message=rep.reason))
 
-        # Auto-detect game mode on first clean, hand-free frame with balls if mode selection is 'auto'
-        if (
-            self._needs_game_mode_detect
-            and self.game_mode_selection == "auto"
-            and not health.obstructed
-            and not health.hand_detected
-        ):
-            _, apps = self.detector.detect_raw_with_appearances(
-                raw,
-                self.calibrator,
-                game_mode=self.tracker.game_mode,
-                source_mode=self.source.mode,
-                warped_frame=warped,
-                hand_mask=hand_mask,
-                obstructed=health.obstructed,
-            )
-            if len(apps) >= 3:
-                gm_rep = auto_detect_game_mode(apps, self.calibrator.config)
-                if gm_rep.auto_detected:
-                    self.game_mode_report = gm_rep
-                    self.tracker.set_game_mode(gm_rep.active)
-                    self._needs_game_mode_detect = False
-                    self._emit_event(
-                        VisionEvent(
-                            type="game_mode",
-                            game_mode=gm_rep.active,
-                            message=gm_rep.reason,
-                        )
-                    )
-
-        # Detect balls directly on the sharp UNWARPED raw camera frame, then project (x, y) via Homography!
-        detections = self.detector.detect_raw(
-            raw,
-            self.calibrator,
-            game_mode=self.tracker.game_mode,
-            source_mode=self.source.mode,
-            warped_frame=warped,
-            hand_mask=hand_mask,
-            obstructed=health.obstructed,
-        )
         if self.paused:
             tracked = detections
             events: List[VisionEvent] = []
             hud_state = "PAUSIERT (HAND)"
         else:
             tracked, events = self.tracker.update(
-                warped, detections, self.calibrator.config, health, hand_mask=hand_mask
+                warped, detections, self.calibrator.config, health, hand_mask=hand_mask,
+                frame_time=self.source.frame_time if self.source.mode != "simulator" else None,
             )
             hud_state = self.tracker.state
 
-        warped_debug = (
-            self._draw_warped_debug(warped, tracked, health, hud_state)
-            if self.show_overlay
-            else warped
-        )
-        raw_debug = (
-            self._draw_raw_debug(raw, tracked, health, hud_state, include_hud=True)
-            if self.show_overlay
-            else raw
-        )
-        crop_box = self._compute_table_crop_box(raw.shape[:2]) if self._table_calibrated else None
-        if crop_box is not None:
-            raw_cropped_debug = self._draw_cropped_raw_debug(
-                raw, crop_box, tracked, health, hud_state
-            )
-        else:
-            raw_cropped_debug = raw_debug
-
+        counts = self.tracker._current_stable_counts()
+        clean = (counts and not self.paused and not health.obstructed and not hand_detected
+                 and self.tracker.state == "IDLE" and all(t.speed < 2 for t in self.tracker.tracks.values()
+                                                         if not t.missed_frames))
+        self._stable_rack = self._stable_rack + 1 if clean and counts == self._previous_counts else 0
+        self._previous_counts = counts
+        if self.on_ready and self._stable_rack >= 8 and not self.tracker.assigner.locked:
+            self.on_ready(counts)
+        if self.on_evidence and events:
+            events = self.on_evidence(events)
         with self._lock:
-            self.latest_raw = raw
-            self.latest_warped = warped
-            self.latest_warped_debug = warped_debug
-            self.latest_raw_debug = raw_debug
-            self.latest_raw_cropped_debug = raw_cropped_debug
-            self.latest_raw_crop_box = crop_box
-            self.latest_balls = tracked
-            self.latest_health = health
+            self._frame_id += 1
+            self.latest_raw, self.latest_warped = raw, warped
+            self.latest_raw_crop_box = self._compute_table_crop_box(cur_shape) if self._table_calibrated else None
+            self.latest_balls, self.latest_health = tracked, health
+            self._hud = hud_state
 
-        # Broadcast health change quietly only when state changes
+        self._publish_health(health)
+        for evt in events:
+            self._emit_event(evt)
+        return events
+
+    def _publish_health(self, health: TableHealth) -> None:
         health_sig = (
             health.level,
             health.message,
@@ -687,25 +708,19 @@ class VisionPipeline:
                 )
             )
 
-        for evt in events:
-            self._emit_event(evt)
-
-        return events
+    def _mark_stale(self) -> None:
+        with self.frame_lock:
+            if self.source.mode != "stream" or self._stale or not self.source.last_error:
+                return
+            self._stale = True
+            self._stable_rack = 0
+            if self.tracker.state != "IDLE":
+                self._emit_event(VisionEvent(type="shot_cancelled", message="Kamerabild unterbrochen"))
+            self.tracker.reset_baseline()
+            self.latest_health = TableHealth(level="error", obstructed=True, message=self.source.last_error)
+            self._publish_health(self.latest_health)
 
     def _loop(self) -> None:
-        # Initial auto-detect on simulator frame so first launch works out-of-the-box
-        try:
-            first_frame = self.source.read_frame()
-            with self._lock:
-                self.latest_raw = first_frame
-            if self.source.mode == "simulator":
-                report = self.calibrator.auto_detect_table(first_frame, persist=False)
-                with self._lock:
-                    self.latest_auto_report = report
-                    self._table_calibrated = bool(report.success)
-        except Exception:
-            pass
-
         frame_interval = 1.0 / max(self.target_fps, 1.0)
         tick_count = 0
         fps_start = time.perf_counter()
@@ -713,11 +728,16 @@ class VisionPipeline:
         while not self._stop_event.is_set():
             t0 = time.perf_counter()
             try:
-                self.step_once()
+                if self.source.fresh_frame():
+                    self.step_once()
+                    tick_count += 1
+                elif self.source.last_error and not self._stale:
+                    self._mark_stale()
             except Exception as exc:
+                import logging
+                logging.exception("Vision frame failed")
                 self.source.last_error = str(exc)
 
-            tick_count += 1
             now = time.perf_counter()
             if now - fps_start >= 1.0:
                 self.fps_measured = round(tick_count / (now - fps_start), 1)
@@ -731,6 +751,13 @@ class VisionPipeline:
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        # Initialize before exposing the API; no late simulator calibration may
+        # overwrite the phone geometry or interleave with a WebSocket handshake.
+        if self.source.mode == "simulator":
+            frame = self.source.read_frame()
+            self.latest_auto_report = self.calibrator.auto_detect_table(frame, persist=False)
+            self._table_calibrated = self.latest_auto_report.success
+            self.step_once()
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="vision-loop")
         self._thread.start()
@@ -742,21 +769,34 @@ class VisionPipeline:
         self.source.close()
 
     def get_jpeg(self, view: str = "warped") -> Optional[bytes]:
+        # Grab references atomically. Drawing and JPEG compression do not block tracking.
         with self._lock:
-            if view == "raw_full":
-                frame = self.latest_raw_debug
-            elif view == "raw":
-                frame = (
-                    self.latest_raw_cropped_debug
-                    if (self.crop_to_table and self._table_calibrated and self.latest_raw_cropped_debug is not None)
-                    else self.latest_raw_debug
-                )
-            else:
-                frame = self.latest_warped_debug
-            if frame is None:
+            if self.latest_raw is None or self.latest_warped is None:
                 return None
-            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
-            return buf.tobytes() if ok else None
+            key = (self._frame_id, self.show_overlay, self.crop_to_table)
+            cached = self._jpeg_cache.get(view)
+            if cached and cached[0] == key:
+                return cached[1]
+            raw, warped = self.latest_raw, self.latest_warped
+            args = (self.latest_balls, self.latest_health, self._hud)
+            crop = self.latest_raw_crop_box
+        if view == "raw_clean":
+            frame = raw
+        elif view == "warped_clean":
+            frame = warped
+        elif view == "raw" and crop and self.crop_to_table:
+            frame = self._draw_cropped_raw_debug(raw, crop, *args)
+        elif view in ("raw", "raw_full"):
+            frame = self._draw_raw_debug(raw, *args, include_hud=True) if self.show_overlay else raw
+        else:
+            frame = self._draw_warped_debug(warped, *args) if self.show_overlay else warped
+        quality = 95 if view.endswith("_clean") else 82
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            return None
+        data = buf.tobytes()
+        self._jpeg_cache[view] = (key, data)
+        return data
 
     def get_state_dict(self) -> Dict[str, Any]:
         with self._lock:
@@ -771,6 +811,10 @@ class VisionPipeline:
                 "fps": self.fps_measured,
                 "detector": self.detector.status_info(),
                 "game_mode": self.game_mode_report.model_dump(),
+                "rack_locked": self.tracker.assigner.locked,
+                "remaining": self.tracker.assigner.remaining.copy(),
+                "ready_frames": self._stable_rack,
+                "pending": sorted(self.tracker._pending_respots),
                 "inventory_potted": list(self.tracker.assigner.potted),
                 "show_overlay": self.show_overlay,
                 "crop_to_table": self.crop_to_table,
