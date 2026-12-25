@@ -168,6 +168,7 @@ const viewerBadgeEl = document.querySelector("[data-viewer-badge]");
 const viewerBadgeTextEl = document.querySelector("[data-viewer-badge-text]");
 const viewerCountPillEl = document.querySelector("[data-viewer-count-pill]");
 const viewerCountEl = document.querySelector("[data-viewer-count]");
+const viewerCountLabelEl = document.querySelector("[data-viewer-count-label]");
 
 const camFullscreenEl = document.querySelector("[data-cam-fullscreen]");
 const fsImgEl = document.querySelector("[data-fs-img]");
@@ -382,9 +383,12 @@ function renderViewerBadges() {
   if (viewerCountPillEl && viewerCountEl) {
     viewerCountPillEl.hidden = viewerCount <= 0 || (isViewerMode && !isLiveNow);
     viewerCountEl.textContent = String(viewerCount);
+    if (viewerCountLabelEl) {
+      viewerCountLabelEl.textContent = "Zuschauer";
+    }
   }
   if (fsStatusEl) {
-    const vTxt = viewerCount > 0 ? ` · 👁️ ${viewerCount}` : "";
+    const vTxt = viewerCount > 0 ? ` · 👁️ ${viewerCount} Zuschauer` : "";
     fsStatusEl.textContent = isLiveNow ? `LIVE${vTxt}` : "OFFLINE";
   }
 }

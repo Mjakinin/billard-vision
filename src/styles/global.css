@@ -2198,9 +2198,20 @@ input:focus-visible {
 }
 
 .viewer-count-pill {
-  border: 1px solid rgba(114, 214, 160, 0.36);
-  background: rgba(18, 46, 34, 0.76);
-  color: #d6efe1;
+  border: 1px solid rgba(91, 214, 148, 0.45);
+  background: rgba(18, 52, 38, 0.86);
+  color: #e6f9ee;
+  gap: 5px;
+}
+
+.viewer-count-pill strong {
+  color: #79f2b1;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-count-label {
+  font-weight: 700;
+  opacity: 0.92;
 }
 
 .viewer-live-dot {
