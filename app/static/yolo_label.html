@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Custom YOLO Snooker Studio – RTX 4070 SUPER</title>
+  <style>
+    :root {
+      --bg: #08120e;
+      --panel: #102019;
+      --panel2: #152a21;
+      --border: #214032;
+      --text: #eef6f1;
+      --muted: #93b0a0;
+      --accent: #34d399;
+      --gold: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    .badge {
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #1b362a;
+      border: 1px solid var(--border);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .badge.active {
+      background: #064e3b;
+      border-color: #10b981;
+      color: #6ee7b7;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    button, a.btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--panel2);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.12s, border-color 0.12s, transform 0.08s;
+    }
+    button:hover, a.btn:hover { background: #1d3a2e; border-color: #35634d; }
+    button:active { transform: translateY(1px); }
+    button.primary { background: #059669; border-color: #10b981; color: #fff; }
+    button.primary:hover { background: #10b981; }
+    button.gold { background: #b45309; border-color: #f59e0b; color: #fff; }
+    button.gold:hover { background: #d97706; }
+    button.danger { background: #7f1d1d; border-color: #ef4444; color: #fee2e2; }
+    button.danger:hover { background: #991b1b; }
+    button.recording {
+      background: #dc2626;
+      border-color: #f87171;
+      color: #fff;
+      animation: pulse 1.2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+      50% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+    }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 16px 16px;
+      max-width: 1400px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+    }
+    .palette {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .swatch {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 2px solid transparent;
+      background: var(--panel2);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .swatch.selected {
+      border-color: #fff;
+      background: #23493a;
+      box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.45);
+    }
+    .dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.5);
+      display: inline-block;
+    }
+    .counts-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .counts-bar strong { color: var(--text); }
+    .canvas-wrap {
+      position: relative;
+      background: #040a07;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 360px;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      max-width: 1180px;
+      height: auto;
+      cursor: crosshair;
+      user-select: none;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 48px 20px;
+      color: var(--muted);
+      max-width: 560px;
+    }
+    .empty-state h2 { color: var(--text); margin-bottom: 8px; }
+    .train-banner {
+      display: none;
+      background: #10261d;
+      border: 1px solid #10b981;
+      border-radius: 10px;
+      padding: 10px 14px;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .train-banner.show { display: flex; flex-wrap: wrap; }
+    .progress-track {
+      flex: 1;
+      min-width: 200px;
+      height: 10px;
+      background: #07120d;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #10b981, #34d399);
+      transition: width 0.25s ease;
+    }
+    .footer-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filmstrip {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 6px 2px;
+    }
+    .thumb {
+      position: relative;
+      flex: 0 0 auto;
+      width: 96px;
+      height: 52px;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 2px solid var(--border);
+      cursor: pointer;
+      background: #000;
+    }
+    .thumb.current { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+    .thumb.verified { border-color: #10b981; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb .tag {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(0,0,0,0.72);
+      color: #fbbf24;
+    }
+    .thumb.verified .tag { color: #34d399; }
+    .hints {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    kbd {
+      background: #1a3328;
+      border: 1px solid #2e5946;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 11px;
+      color: #d1fae5;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <a class="btn" href="/">← Studio</a>
+      <h1>🎯 Custom YOLO Snooker Trainer</h1>
+      <span id="model-badge" class="badge">Standard YOLO aktiv</span>
+      <span id="progress-badge" class="badge">0 / 0 bestätigt</span>
+    </div>
+    <div class="controls">
+      <button id="btn-capture" class="primary">📸 1 Bild knipsen</button>
+      <button id="btn-autocap">⏺ Auto-Capture (2.5s)</button>
+      <button id="btn-train" class="gold">🚀 Auf RTX 4070 SUPER trainieren</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="train-banner" class="train-banner">
+      <div id="train-msg" style="font-weight:600; font-size:13px;">Training läuft…</div>
+      <div class="progress-track"><div id="train-fill" class="progress-fill"></div></div>
+      <div id="train-pct" style="font-size:12px; font-weight:700; min-width:44px; text-align:right;">0%</div>
+    </div>
+
+    <div class="toolbar">
+      <div class="palette" id="palette"></div>
+      <div class="counts-bar" id="counts-bar">Noch kein Bild ausgewählt</div>
+    </div>
+
+    <div class="canvas-wrap" id="canvas-wrap">
+      <canvas id="canvas" width="1000" height="520" style="display:none;"></canvas>
+      <div id="empty-state" class="empty-state">
+        <h2>Noch keine Bilder aufgenommen</h2>
+        <p>Klick oben auf <strong>📸 1 Bild knipsen</strong> oder <strong>⏺ Auto-Capture</strong>, stoß 1–2 Minuten locker ein paar Bälle über den Tisch (Startdreieck, rote Haufen, offener Tisch, gern auch mal Hand/Kö ins Bild!) — und korrigiere danach pro Bild in 5 Sekunden die 1–2 fehlenden Kreise.</p>
+      </div>
+    </div>
+
+    <div class="footer-bar">
+      <div class="controls">
+        <button id="btn-prev">← Zurück</button>
+        <button id="btn-verify" class="primary">✓ Bestätigen & Nächstes (Space)</button>
+        <button id="btn-next">Weiter →</button>
+        <button id="btn-undo">↶ Undo (Z)</button>
+        <button id="btn-delete" class="danger">🗑 Bild löschen</button>
+      </div>
+      <div class="hints">
+        <kbd>Links-Klick</kbd> Kugel setzen / umfärben / ziehen &nbsp;·&nbsp;
+        <kbd>Rechts-Klick</kbd> Kugel löschen &nbsp;·&nbsp;
+        <kbd>1</kbd>–<kbd>8</kbd> Farbe wählen &nbsp;·&nbsp;
+        <kbd>Space</kbd> Bestätigen & weiter
+      </div>
+    </div>
+
+    <div class="filmstrip" id="filmstrip"></div>
+  </main>
+
+  <script>
+    const CLASSES = [
+      { id: "red",    label: "Rot",     key: "1", color: "#ef4444" },
+      { id: "yellow", label: "Gelb",    key: "2", color: "#facc15" },
+      { id: "green",  label: "Grün",    key: "3", color: "#22c55e" },
+      { id: "brown",  label: "Braun",   key: "4", color: "#d97706" },
+      { id: "blue",   label: "Blau",    key: "5", color: "#3b82f6" },
+      { id: "pink",   label: "Pink",    key: "6", color: "#f472b6" },
+      { id: "black",  label: "Schwarz", key: "7", color: "#94a3b8" },
+      { id: "white",  label: "Weiß",    key: "8", color: "#ffffff" },
+    ];
+    const CLASS_MAP = Object.fromEntries(CLASSES.map(c => [c.id, c]));
+
+    let activeClass = "red";
+    let items = [];
+    let currentIdx = -1;
+    let currentImg = null;
+    let undoStack = [];
+    let autoCapTimer = null;
+    let trainPollTimer = null;
+    let dragIdx = -1;
+    let dragMoved = false;
+    let dragStart = null;
+    const DEFAULT_R = 14.5;
+
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const emptyState = document.getElementById("empty-state");
+    const paletteEl = document.getElementById("palette");
+    const countsBar = document.getElementById("counts-bar");
+    const filmstripEl = document.getElementById("filmstrip");
+    const progressBadge = document.getElementById("progress-badge");
+    const modelBadge = document.getElementById("model-badge");
+    const btnAutoCap = document.getElementById("btn-autocap");
+    const trainBanner = document.getElementById("train-banner");
+    const trainMsg = document.getElementById("train-msg");
+    const trainFill = document.getElementById("train-fill");
+    const trainPct = document.getElementById("train-pct");
+
+    function buildPalette() {
+      paletteEl.innerHTML = "";
+      for (const c of CLASSES) {
+        const btn = document.createElement("button");
+        btn.className = "swatch" + (c.id === activeClass ? " selected" : "");
+        btn.innerHTML = `<span class="dot" style="background:${c.color}"></span><span>${c.key}: ${c.label}</span>`;
+        btn.onclick = () => { activeClass = c.id; buildPalette(); };
+        paletteEl.appendChild(btn);
+      }
+    }
+
+    function curItem() {
+      return (currentIdx >= 0 && currentIdx < items.length) ? items[currentIdx] : null;
+    }
+
+    function pushUndo() {
+      const it = curItem();
+      if (!it) return;
+      undoStack.push(JSON.stringify(it.boxes));
+      if (undoStack.length > 30) undoStack.shift();
+    }
+
+    function updateBadges() {
+      const verified = items.filter(i => i.verified).length;
+      progressBadge.textContent = `${verified} / ${items.length} bestätigt`;
+      progressBadge.className = "badge" + (verified >= 20 ? " active" : "");
+    }
+
+    function updateCounts() {
+      const it = curItem();
+      if (!it) {
+        countsBar.textContent = "Noch kein Bild ausgewählt";
+        return;
+      }
+      const cnt = {};
+      for (const b of it.boxes) cnt[b.cls] = (cnt[b.cls] || 0) + 1;
+      const parts = CLASSES.filter(c => cnt[c.id]).map(c =>
+        `<span style="color:${c.color};font-weight:700">${cnt[c.id]}× ${c.label}</span>`
+      );
+      const status = it.verified ? `<span style="color:#34d399;font-weight:700">✓ Bestätigt</span>` : `<span style="color:#fbbf24">● Offen</span>`;
+      countsBar.innerHTML = `${status} · <strong>Bild ${currentIdx + 1}/${items.length}</strong> · <strong>${it.boxes.length} Kugeln</strong> · ${parts.join(" · ")}`;
+    }
+
+    function renderFilmstrip() {
+      filmstripEl.innerHTML = "";
+      items.forEach((it, idx) => {
+        const div = document.createElement("div");
+        div.className = "thumb" + (idx === currentIdx ? " current" : "") + (it.verified ? " verified" : "");
+        div.innerHTML = `<img src="${it.image_url}" loading="lazy" /><span class="tag">${it.verified ? "✓" : (idx + 1)} (${it.boxes.length})</span>`;
+        div.onclick = () => selectIndex(idx);
+        filmstripEl.appendChild(div);
+      });
+    }
+
+    function draw() {
+      const it = curItem();
+      if (!it || !currentImg) {
+        canvas.style.display = "none";
+        emptyState.style.display = "block";
+        return;
+      }
+      canvas.style.display = "block";
+      emptyState.style.display = "none";
+      canvas.width = it.width || 1000;
+      canvas.height = it.height || 520;
+      ctx.drawImage(currentImg, 0, 0, canvas.width, canvas.height);
+
+      for (const b of it.boxes) {
+        const meta = CLASS_MAP[b.cls] || CLASS_MAP.red;
+        const r = b.r || DEFAULT_R;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = meta.color;
+        ctx.stroke();
+
+        // Tiny center cross for pinpoint placement
+        ctx.beginPath();
+        ctx.moveTo(b.x - 3, b.y); ctx.lineTo(b.x + 3, b.y);
+        ctx.moveTo(b.x, b.y - 3); ctx.lineTo(b.x, b.y + 3);
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = "rgba(255,255,255,0.85)";
+        ctx.stroke();
+
+        // Compact pill label above circle (skip clutter on reds unless single)
+        const tag = b.cls === "red" ? "R" : meta.label;
+        ctx.font = "700 11px system-ui, sans-serif";
+        const tw = ctx.measureText(tag).width;
+        const tx = b.x - tw / 2;
+        const ty = b.y - r - 5;
+        ctx.fillStyle = "rgba(0,0,0,0.72)";
+        ctx.fillRect(tx - 3, ty - 10, tw + 6, 13);
+        ctx.fillStyle = meta.color;
+        ctx.fillText(tag, tx, ty);
+      }
+      updateCounts();
+    }
+
+    function selectIndex(idx) {
+      if (idx < 0 || idx >= items.length) {
+        currentIdx = -1;
+        currentImg = null;
+        draw();
+        renderFilmstrip();
+        return;
+      }
+      currentIdx = idx;
+      undoStack = [];
+      const it = items[currentIdx];
+      const img = new Image();
+      img.onload = () => {
+        if (curItem() && curItem().id === it.id) {
+          currentImg = img;
+          draw();
+        }
+      };
+      img.src = it.image_url;
+      renderFilmstrip();
+      updateCounts();
+    }
+
+    function canvasCoords(ev) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (ev.clientX - rect.left) * (canvas.width / rect.width),
+        y: (ev.clientY - rect.top) * (canvas.height / rect.height),
+      };
+    }
+
+    function findBoxAt(x, y) {
+      const it = curItem();
+      if (!it) return -1;
+      let best = -1, bestD = 9999;
+      it.boxes.forEach((b, i) => {
+        const d = Math.hypot(b.x - x, b.y - y);
+        if (d <= (b.r || DEFAULT_R) + 4 && d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      });
+      return best;
+    }
+
+    canvas.addEventListener("contextmenu", ev => {
+      ev.preventDefault();
+      const it = curItem();
+      if (!it) return;
+      const pt = canvasCoords(ev);
+      const hit = findBoxAt(pt.x, pt.y);
+      if (hit >= 0) {
+        pushUndo();
+        it.boxes.splice(hit, 1);
+        draw();
+        renderFilmstrip();
+      }
+    });
+
+    canvas.addEventListener("mousedown", ev => {
+      if (ev.button !== 0) return;
+      const it = curItem();
+      if (!it) return;
+      const pt = canvasCoords(ev);
+      const hit = findBoxAt(pt.x, pt.y);
+      if (hit >= 0) {
+        dragIdx = hit;
+        dragMoved = false;
+        dragStart = pt;
+        pushUndo();
+      } else {
+        pushUndo();
+        it.boxes.push({
+          cls: activeClass,
+          x: Math.round(pt.x * 10) / 10,
+          y: Math.round(pt.y * 10) / 10,
+          r: DEFAULT_R,
+        });
+        draw();
+        renderFilmstrip();
+      }
+    });
+
+    window.addEventListener("mousemove", ev => {
+      if (dragIdx < 0) return;
+      const it = curItem();
+      if (!it || !it.boxes[dragIdx]) return;
+      const pt = canvasCoords(ev);
+      if (Math.hypot(pt.x - dragStart.x, pt.y - dragStart.y) > 4) {
+        dragMoved = true;
+      }
+      if (dragMoved) {
+        it.boxes[dragIdx].x = Math.round(Math.max(10, Math.min(canvas.width - 10, pt.x)) * 10) / 10;
+        it.boxes[dragIdx].y = Math.round(Math.max(10, Math.min(canvas.height - 10, pt.y)) * 10) / 10;
+        draw();
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (dragIdx >= 0) {
+        const it = curItem();
+        if (it && it.boxes[dragIdx] && !dragMoved) {
+          // Click without drag on existing ball -> recolor to activeClass
+          it.boxes[dragIdx].cls = activeClass;
+          draw();
+          renderFilmstrip();
+        }
+        dragIdx = -1;
+        dragMoved = false;
+      }
+    });
+
+    async function saveCurrent(advance = false) {
+      const it = curItem();
+      if (!it) return;
+      const res = await fetch("/api/yolo-label/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: it.id, boxes: it.boxes, verified: true }),
+      });
+      if (!res.ok) {
+        alert("Speichern fehlgeschlagen (Status " + res.status + ") – bitte über http://maxim:8765/yolo-label öffnen!");
+        return;
+      }
+      it.verified = true;
+      updateBadges();
+      renderFilmstrip();
+      draw();
+      if (advance) {
+        const nextUnverified = items.findIndex((x, i) => i > currentIdx && !x.verified);
+        if (nextUnverified >= 0) {
+          selectIndex(nextUnverified);
+        } else {
+          const anyUnverified = items.findIndex(x => !x.verified);
+          if (anyUnverified >= 0) selectIndex(anyUnverified);
+          else if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1);
+        }
+      }
+    }
+
+    async function captureOne(selectNew = true) {
+      const res = await fetch("/api/yolo-label/capture", { method: "POST" });
+      if (!res.ok) return;
+      const data = await res.json();
+      items.push(data.item);
+      updateBadges();
+      renderFilmstrip();
+      if (selectNew || currentIdx < 0) {
+        selectIndex(items.length - 1);
+      }
+    }
+
+    async function deleteCurrent() {
+      const it = curItem();
+      if (!it) return;
+      await fetch(`/api/yolo-label/item/${encodeURIComponent(it.id)}`, { method: "DELETE" });
+      items.splice(currentIdx, 1);
+      updateBadges();
+      if (items.length === 0) selectIndex(-1);
+      else selectIndex(Math.min(currentIdx, items.length - 1));
+    }
+
+    async function loadItems() {
+      const res = await fetch("/api/yolo-label/items");
+      const data = await res.json();
+      items = data.items || [];
+      updateBadges();
+      if (data.custom_yolo_active) {
+        modelBadge.textContent = "✓ Custom RTX-4070 YOLO AKTIV";
+        modelBadge.className = "badge active";
+      } else {
+        modelBadge.textContent = "Standard YOLO aktiv";
+        modelBadge.className = "badge";
+      }
+      if (items.length > 0 && currentIdx < 0) {
+        const firstOpen = items.findIndex(x => !x.verified);
+        selectIndex(firstOpen >= 0 ? firstOpen : 0);
+      } else {
+        renderFilmstrip();
+        draw();
+      }
+      if (data.train_status && data.train_status.state && data.train_status.state !== "idle") {
+        renderTrainStatus(data.train_status);
+        if (data.train_status.state === "training" || data.train_status.state === "preparing") {
+          startTrainPolling();
+        }
+      }
+    }
+
+    function renderTrainStatus(st) {
+      trainBanner.classList.add("show");
+      trainMsg.textContent = st.message || st.state;
+      const pct = Math.max(0, Math.min(100, Number(st.progress || 0)));
+      trainFill.style.width = pct + "%";
+      trainPct.textContent = Math.round(pct) + "%";
+      if (st.state === "done") {
+        modelBadge.textContent = "✓ Custom RTX-4070 YOLO AKTIV";
+        modelBadge.className = "badge active";
+      }
+    }
+
+    function startTrainPolling() {
+      if (trainPollTimer) clearInterval(trainPollTimer);
+      trainPollTimer = setInterval(async () => {
+        const res = await fetch("/api/yolo-label/train-status");
+        const st = await res.json();
+        renderTrainStatus(st);
+        if (st.state === "done" || st.state === "error" || st.state === "idle") {
+          clearInterval(trainPollTimer);
+          trainPollTimer = null;
+        }
+      }, 1500);
+    }
+
+    document.getElementById("btn-capture").onclick = () => captureOne(true);
+    btnAutoCap.onclick = () => {
+      if (autoCapTimer) {
+        clearInterval(autoCapTimer);
+        autoCapTimer = null;
+        btnAutoCap.classList.remove("recording");
+        btnAutoCap.textContent = "⏺ Auto-Capture (2.5s)";
+      } else {
+        captureOne(currentIdx < 0);
+        autoCapTimer = setInterval(() => captureOne(false), 2500);
+        btnAutoCap.classList.add("recording");
+        btnAutoCap.textContent = "⏹ Auto-Capture stoppen";
+      }
+    };
+    document.getElementById("btn-verify").onclick = (ev) => { ev.currentTarget.blur(); saveCurrent(true); };
+    document.getElementById("btn-prev").onclick = (ev) => { ev.currentTarget.blur(); if (currentIdx > 0) selectIndex(currentIdx - 1); };
+    document.getElementById("btn-next").onclick = (ev) => { ev.currentTarget.blur(); if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1); };
+    document.getElementById("btn-undo").onclick = () => {
+      const it = curItem();
+      if (!it || !undoStack.length) return;
+      it.boxes = JSON.parse(undoStack.pop());
+      draw();
+      renderFilmstrip();
+    };
+    document.getElementById("btn-delete").onclick = () => deleteCurrent();
+    document.getElementById("btn-train").onclick = async () => {
+      const verified = items.filter(i => i.verified).length;
+      if (verified < 8) {
+        alert(`Bitte mindestens 8 Bilder bestätigen (aktuell ${verified}). Empfohlen: 25–40 abwechslungsreiche Bilder!`);
+        return;
+      }
+      if (autoCapTimer) btnAutoCap.click();
+      const res = await fetch("/api/yolo-label/train", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.detail || "Training konnte nicht gestartet werden.");
+        return;
+      }
+      renderTrainStatus(data.status);
+      startTrainPolling();
+    };
+
+    window.addEventListener("keydown", ev => {
+      if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
+      const k = ev.key.toLowerCase();
+      const byKey = CLASSES.find(c => c.key === k) || (k === "w" ? CLASS_MAP.white : null);
+      if (byKey) {
+        activeClass = byKey.id;
+        buildPalette();
+        return;
+      }
+      if (ev.code === "Space" || ev.key === "Enter") {
+        ev.preventDefault();
+        saveCurrent(true);
+      } else if (ev.key === "ArrowLeft") {
+        if (currentIdx > 0) selectIndex(currentIdx - 1);
+      } else if (ev.key === "ArrowRight") {
+        if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1);
+      } else if (k === "z") {
+        document.getElementById("btn-undo").click();
+      } else if (ev.key === "Delete" || ev.key === "Backspace") {
+        ev.preventDefault();
+        deleteCurrent();
+      }
+    });
+
+    buildPalette();
+    loadItems();
+  </script>
+</body>
+</html>

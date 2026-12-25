@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/uploads/
+data/calibration.json
+.DS_Store
+Thumbs.db
+
+# Local captures, game state, training exports and weights
+data/
+models/
+*.log
+.review/
+

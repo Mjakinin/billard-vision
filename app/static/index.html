@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Snooker Vision Studio</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #07110d;
+        --panel: rgba(13, 31, 24, 0.92);
+        --border: rgba(202, 232, 218, 0.18);
+        --text: #f4fbf7;
+        --muted: #b0c4b9;
+        --accent: #31d27c;
+        --accent-strong: #92f7bd;
+        --warn: #f4b942;
+        --danger: #ff6b6b;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: radial-gradient(circle at top right, #113022 0%, var(--bg) 52%);
+        color: var(--text);
+        min-height: 100vh;
+      }
+      .shell {
+        max-width: 1620px;
+        margin: 0 auto;
+        padding: 18px 24px 36px;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        margin-bottom: 18px;
+      }
+      .title-wrap h1 {
+        margin: 0;
+        font-size: 1.65rem;
+        letter-spacing: -0.02em;
+      }
+      .title-wrap p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 0.92rem;
+      }
+      .header-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.05);
+        font-size: 0.86rem;
+        font-weight: 700;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+      .pill.ok { border-color: rgba(49, 210, 124, 0.45); color: var(--accent-strong); }
+      .pill.ok .dot { background: var(--accent); }
+      .pill.warning { border-color: rgba(244, 185, 66, 0.5); color: #ffd980; }
+      .pill.warning .dot { background: var(--warn); }
+      .pill.error { border-color: rgba(255, 107, 107, 0.5); color: #ffb3b3; }
+      .pill.error .dot { background: var(--danger); }
+
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.55fr) minmax(320px, 430px);
+        gap: 20px;
+        align-items: start;
+      }
+      @media (max-width: 1080px) {
+        .grid { grid-template-columns: 1fr; }
+      }
+      .card {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--panel);
+        padding: 16px;
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.28);
+      }
+      .card + .card { margin-top: 16px; }
+      .card h2 {
+        margin: 0 0 12px;
+        font-size: 1rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--accent-strong);
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+      .btn-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      button, select, input[type="text"] {
+        font: inherit;
+        border-radius: 8px;
+      }
+      button {
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text);
+        padding: 8px 13px;
+        font-size: 0.88rem;
+        font-weight: 700;
+        cursor: pointer;
+        transition: transform 120ms ease, background-color 120ms ease, border-color 120ms ease;
+      }
+      button:hover {
+        background: rgba(255, 255, 255, 0.12);
+        transform: translateY(-1px);
+      }
+      button.primary {
+        background: var(--accent);
+        color: #06120c;
+        border-color: var(--accent);
+      }
+      button.primary:hover { background: #4be090; }
+      button.active {
+        border-color: var(--accent);
+        background: rgba(49, 210, 124, 0.18);
+        color: var(--accent-strong);
+      }
+      button.danger {
+        border-color: rgba(255, 107, 107, 0.45);
+        color: #ffb0b0;
+      }
+      .video-stage {
+        position: relative;
+        background: #030705;
+        border-radius: 8px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+      }
+      .video-stage img {
+        display: block;
+        width: 100%;
+        height: auto;
+        user-select: none;
+        cursor: crosshair;
+      }
+      .banner {
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font-size: 0.88rem;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.04);
+      }
+      .banner.ok { border-color: rgba(49, 210, 124, 0.45); background: rgba(49, 210, 124, 0.1); color: var(--accent-strong); }
+      .banner.warning { border-color: rgba(244, 185, 66, 0.5); background: rgba(244, 185, 66, 0.12); color: #ffe09e; }
+      .banner.error { border-color: rgba(255, 107, 107, 0.5); background: rgba(255, 107, 107, 0.12); color: #ffc0c0; }
+
+      .sim-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .ball-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 9px 8px;
+        font-size: 0.84rem;
+      }
+      .swatch {
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.5);
+        flex-shrink: 0;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-top: 8px;
+      }
+      select, input[type="text"] {
+        border: 1px solid var(--border);
+        background: rgba(2, 8, 6, 0.8);
+        color: var(--text);
+        padding: 8px 10px;
+        font-size: 0.88rem;
+        flex: 1;
+        min-width: 0;
+      }
+      .event-list {
+        display: grid;
+        gap: 7px;
+        max-height: 290px;
+        overflow-y: auto;
+        padding-right: 4px;
+      }
+      .event-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 7px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(202, 232, 218, 0.12);
+        font-size: 0.85rem;
+      }
+      .event-item.foul { border-left: 3px solid var(--danger); }
+      .event-item.pot { border-left: 3px solid var(--accent); }
+      .event-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
+      .hint { color: var(--muted); font-size: 0.82rem; margin: 8px 0 0; line-height: 1.45; }
+      a.link-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 13px;
+        border-radius: 8px;
+        background: rgba(49, 210, 124, 0.16);
+        border: 1px solid rgba(49, 210, 124, 0.45);
+        color: var(--accent-strong);
+        font-weight: 700;
+        font-size: 0.86rem;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <div class="title-wrap">
+          <h1>Snooker Vision Studio</h1>
+          <p>Lokale Kamera- & Simulator-Erkennung · WebSocket aktiv auf <code id="ws-url-label">ws://localhost:8765/ws</code></p>
+        </div>
+        <div class="header-actions">
+          <span class="pill ok" id="health-pill"><span class="dot"></span><span id="health-text">Verbinde …</span></span>
+          <span class="pill ok" id="gamemode-pill">Modus: …</span>
+          <span class="pill" id="detector-pill">Detektor: …</span>
+          <span class="pill" id="clients-pill">Scoreboards: <strong id="clients-count">0</strong></span>
+          <span class="pill" id="fps-pill">0 FPS</span>
+          <a class="link-btn" href="/yolo-label" target="_blank" rel="noreferrer">🚀 Custom YOLO (Snooker)</a>
+          <a class="link-btn" href="/label" target="_blank" rel="noreferrer">🎯 8-Ball Crops labeln</a>
+          <a class="link-btn" id="scoreboard-link" href="http://127.0.0.1:4321/scoreboard" target="_blank" rel="noreferrer">Scoreboard öffnen ↗</a>
+        </div>
+      </header>
+
+      <div class="grid">
+        <section>
+          <div class="card">
+            <div class="toolbar">
+              <div class="btn-group">
+                <button id="btn-view-raw" class="active" type="button">Kamerabild (Rohbild-Erkennung)</button>
+                <button id="btn-view-warped" type="button">Draufsicht (2D-Tisch)</button>
+                <button id="btn-overlay" class="active" type="button">Overlay: AN</button>
+                <button id="btn-crop" class="active" type="button" title="Schneidet Handy-Menüs & Umgebung weg und zeigt nur den Billardtisch">Tisch-Crop: AN</button>
+              </div>
+              <div class="btn-group">
+                <button id="btn-auto-detect" class="primary" type="button">Auto-Detect Tisch & Löcher</button>
+                <button id="btn-manual-corners" type="button">Ecken klicken (optional)</button>
+              </div>
+            </div>
+
+            <div class="toolbar" style="margin-bottom:10px;">
+              <div class="btn-group">
+                <span style="font-size:0.82rem;color:var(--muted);font-weight:700;align-self:center;">Spielmodus:</span>
+                <button data-gm="auto" class="active" type="button">Auto</button>
+                <button data-gm="snooker" type="button">Snooker</button>
+                <button data-gm="8ball" type="button">8-Ball Pool</button>
+                <button data-gm="pyramid" type="button">Pyramide</button>
+                <button id="btn-lock-rack" type="button" title="Ausschlussprinzip-Inventar & Track-Gedächtnis für neuen Frame zurücksetzen">Rack einloggen</button>
+              </div>
+              <div class="btn-group">
+                <span style="font-size:0.82rem;color:var(--muted);font-weight:700;align-self:center;">Detektor:</span>
+                <button data-det="yolo" type="button">YOLO Allround</button>
+                <button data-det="yolo_snooker" type="button">YOLO Snooker</button>
+                <button data-det="opencv_raw" type="button">OpenCV Raw</button>
+              </div>
+            </div>
+
+            <div class="video-stage">
+              <img id="video-feed" src="/stream/raw" alt="Live Snooker Feed" />
+            </div>
+
+            <div id="detect-banner" class="banner ok">Auto-Detect läuft …</div>
+            <p class="hint" id="interaction-hint">
+              Tipp: Kugeln, Tischecken und alle 6 Taschen werden automatisch erkannt. Nur falls echtes Kellerlicht später stört, kannst du optional Ecken oder Farben per Klick feinjustieren.
+            </p>
+          </div>
+
+          <div class="card">
+            <h2>Simulator-Teststöße (ohne echten Tisch)</h2>
+            <div class="row">
+              <label for="sim-pocket" style="font-size:0.86rem;color:var(--muted);font-weight:700;">Ziel-Tasche:</label>
+              <select id="sim-pocket">
+                <option value="top_left">Oben Links</option>
+                <option value="top_middle">Oben Mitte</option>
+                <option value="top_right">Oben Rechts</option>
+                <option value="bottom_left">Unten Links</option>
+                <option value="bottom_middle">Unten Mitte</option>
+                <option value="bottom_right">Unten Rechts</option>
+              </select>
+              <button id="btn-sim-reset" type="button">Rack neu aufbauen</button>
+            </div>
+
+            <div class="sim-grid">
+              <button class="ball-btn" data-pot="red"><span class="swatch" style="background:#c7182e"></span>Rot +1</button>
+              <button class="ball-btn" data-pot="yellow"><span class="swatch" style="background:#e2c84a"></span>Gelb +2</button>
+              <button class="ball-btn" data-pot="green"><span class="swatch" style="background:#14884b"></span>Grün +3</button>
+              <button class="ball-btn" data-pot="brown"><span class="swatch" style="background:#78451f"></span>Braun +4</button>
+              <button class="ball-btn" data-pot="blue"><span class="swatch" style="background:#226bd8"></span>Blau +5</button>
+              <button class="ball-btn" data-pot="pink"><span class="swatch" style="background:#c3479a"></span>Pink +6</button>
+              <button class="ball-btn" data-pot="black"><span class="swatch" style="background:#111"></span>Schwarz +7</button>
+              <button class="ball-btn danger" id="btn-sim-foul"><span class="swatch" style="background:#fff"></span>Weiß (Foul)</button>
+            </div>
+
+            <div class="btn-group" style="margin-top:10px;">
+              <button id="btn-sim-miss" type="button">Fehlstoß (Spielerwechsel)</button>
+              <button id="btn-sim-double" type="button">Doppel-Treffer (Rot + Gelb)</button>
+              <button id="btn-sim-arm" type="button">Arm/Schatten testen</button>
+              <button id="btn-sim-8ball" type="button">Sim: 8-Ball Rack</button>
+              <button id="btn-sim-pyramid" type="button">Sim: Pyramide Rack</button>
+              <button id="btn-baseline" type="button">Baseline neu einlesen</button>
+            </div>
+          </div>
+        </section>
+
+        <aside>
+          <div class="card">
+            <h2>Live-Events</h2>
+            <div class="event-list" id="event-list">
+              <div class="hint">Noch keine Stoß-Events. Starte links einen Teststoß!</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Video- & Kamera-Quelle</h2>
+            <div class="btn-group">
+              <button id="btn-src-cam" class="primary" type="button">Handy-Kamera (Live)</button>
+              <button id="btn-src-sim" type="button">Simulator</button>
+              <label style="display:inline-flex;align-items:center;">
+                <input id="file-upload" type="file" accept="video/*" hidden />
+                <button id="btn-src-file" type="button">Video (.mp4) laden</button>
+              </label>
+            </div>
+            <div class="row">
+              <select id="preset-video">
+                <option value="">— Echtes Testvideo wählen —</option>
+              </select>
+              <button id="btn-src-preset" type="button">Laden</button>
+            </div>
+            <div class="row">
+              <input id="stream-url" type="text" value="http://192.168.0.83:8080/mjpeg" placeholder="http://192.168.0.83:8080/mjpeg oder 0" />
+              <button id="btn-src-stream" type="button">Verbinden</button>
+            </div>
+            <p class="hint" id="source-status">Verbinde mit Kamera …</p>
+          </div>
+
+          <div class="card">
+            <h2>Farb-Pipette (optional für echtes Licht)</h2>
+            <div class="row">
+              <select id="pipette-target">
+                <option value="">— Aus (Standardfarben aktiv) —</option>
+                <option value="baize">Tuch (Grün)</option>
+                <option value="white">Weiß (Spielball)</option>
+                <option value="red">Rot (+1)</option>
+                <option value="yellow">Gelb (+2)</option>
+                <option value="green">Grün (+3)</option>
+                <option value="brown">Braun (+4)</option>
+                <option value="blue">Blau (+5)</option>
+                <option value="pink">Pink (+6)</option>
+                <option value="black">Schwarz (+7)</option>
+              </select>
+              <button id="btn-reset-cal" type="button">Reset</button>
+            </div>
+            <p class="hint">
+              Wähle eine Farbe und klicke in der Draufsicht direkt auf die jeweilige Kugel, um sie auf echtes Kellerlicht zu kalibrieren.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <script>
+      const feed = document.getElementById("video-feed");
+      const btnWarped = document.getElementById("btn-view-warped");
+      const btnRaw = document.getElementById("btn-view-raw");
+      const btnOverlay = document.getElementById("btn-overlay");
+      const btnAutoDetect = document.getElementById("btn-auto-detect");
+      const btnManualCorners = document.getElementById("btn-manual-corners");
+      const detectBanner = document.getElementById("detect-banner");
+      const hintEl = document.getElementById("interaction-hint");
+      const healthPill = document.getElementById("health-pill");
+      const healthText = document.getElementById("health-text");
+      const gamemodePill = document.getElementById("gamemode-pill");
+      const detectorPill = document.getElementById("detector-pill");
+      const clientsCount = document.getElementById("clients-count");
+      const fpsPill = document.getElementById("fps-pill");
+      const eventList = document.getElementById("event-list");
+      const pocketSelect = document.getElementById("sim-pocket");
+      const pipetteTarget = document.getElementById("pipette-target");
+      const sourceStatus = document.getElementById("source-status");
+      const wsLabel = document.getElementById("ws-url-label");
+
+      let currentView = "raw";
+      let overlayOn = true;
+      let cropOn = true;
+      let pickingCorners = false;
+      let pickedCorners = [];
+
+      const btnCrop = document.getElementById("btn-crop");
+      const btnSrcCam = document.getElementById("btn-src-cam");
+      const btnSrcSim = document.getElementById("btn-src-sim");
+      const streamUrlInput = document.getElementById("stream-url");
+      const scoreboardLink = document.getElementById("scoreboard-link");
+      let lastSourceSig = "";
+      let wasOffline = false;
+      let streamRetryTimer = null;
+
+      const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+      wsLabel.textContent = `${wsProto}//${location.host}/ws`;
+      if (scoreboardLink) {
+        scoreboardLink.href = `${location.protocol}//${location.hostname}:4321/scoreboard`;
+      }
+
+      function reloadFeed() {
+        feed.src = `/stream/${currentView}?t=${Date.now()}`;
+      }
+
+      feed.addEventListener("error", () => {
+        if (streamRetryTimer) return;
+        streamRetryTimer = setTimeout(() => {
+          streamRetryTimer = null;
+          reloadFeed();
+        }, 1500);
+      });
+
+      function setView(view) {
+        currentView = view;
+        reloadFeed();
+        btnWarped.classList.toggle("active", view === "warped");
+        btnRaw.classList.toggle("active", view === "raw" || view === "raw_full");
+      }
+
+      btnWarped.addEventListener("click", () => {
+        pickingCorners = false;
+        btnManualCorners.classList.remove("active");
+        setView("warped");
+      });
+
+      btnRaw.addEventListener("click", () => {
+        pickingCorners = false;
+        btnManualCorners.classList.remove("active");
+        setView("raw");
+      });
+
+      btnOverlay.addEventListener("click", async () => {
+        overlayOn = !overlayOn;
+        btnOverlay.textContent = `Overlay: ${overlayOn ? "AN" : "AUS"}`;
+        btnOverlay.classList.toggle("active", overlayOn);
+        await fetch("/api/overlay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: overlayOn }),
+        });
+      });
+
+      btnCrop.addEventListener("click", async () => {
+        cropOn = !cropOn;
+        btnCrop.textContent = `Tisch-Crop: ${cropOn ? "AN" : "AUS"}`;
+        btnCrop.classList.toggle("active", cropOn);
+        await fetch("/api/crop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: cropOn }),
+        });
+      });
+
+      btnAutoDetect.addEventListener("click", async () => {
+        detectBanner.className = "banner";
+        detectBanner.textContent = "Suche grünes Tuch, 4 Ecken & 6 Taschen …";
+        const res = await fetch("/api/auto-detect", { method: "POST" });
+        const report = await res.json();
+        detectBanner.className = `banner ${report.status}`;
+        detectBanner.textContent = report.message;
+      });
+
+      btnManualCorners.addEventListener("click", () => {
+        pickingCorners = !pickingCorners;
+        pickedCorners = [];
+        btnManualCorners.classList.toggle("active", pickingCorners);
+        if (pickingCorners) {
+          setView("raw_full");
+          hintEl.textContent = "Vollbild aktiv – klicke nacheinander die 4 inneren Tischecken an (OL → OR → UR → UL).";
+        } else {
+          setView("raw");
+          hintEl.textContent = "Manuelles Ecken-Klicken abgebrochen.";
+        }
+      });
+
+      feed.addEventListener("click", async (ev) => {
+        const rect = feed.getBoundingClientRect();
+        const scaleX = (feed.naturalWidth || 1000) / rect.width;
+        const scaleY = (feed.naturalHeight || 520) / rect.height;
+        const x = (ev.clientX - rect.left) * scaleX;
+        const y = (ev.clientY - rect.top) * scaleY;
+
+        if (pickingCorners && currentView === "raw_full") {
+          pickedCorners.push({ x, y });
+          hintEl.textContent = `Ecke ${pickedCorners.length}/4 gesetzt (${Math.round(x)}, ${Math.round(y)})`;
+          if (pickedCorners.length === 4) {
+            const res = await fetch("/api/calibration/corners", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ corners: pickedCorners }),
+            });
+            pickingCorners = false;
+            btnManualCorners.classList.remove("active");
+            if (res.ok) {
+              detectBanner.className = "banner ok";
+              detectBanner.textContent = "4 Tischecken gespeichert – Tisch automatisch zugeschnitten!";
+              setView("raw");
+            }
+          }
+          return;
+        }
+
+        if (pipetteTarget.value) {
+          const target = pipetteTarget.value;
+          const res = await fetch("/api/calibration/sample-color", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ x, y, target, view: currentView }),
+          });
+          if (res.ok) {
+            detectBanner.className = "banner ok";
+            detectBanner.textContent = `Farbe '${target}' bei (${Math.round(x)}, ${Math.round(y)}) kalibriert und gespeichert.`;
+          }
+        }
+      });
+
+      document.querySelectorAll("[data-gm]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const mode = btn.dataset.gm;
+          const res = await fetch("/api/game-mode", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode }),
+          });
+          const data = await res.json();
+          if (res.ok && data.game_mode) {
+            detectBanner.className = "banner ok";
+            detectBanner.textContent = data.game_mode.reason;
+            pollState();
+          }
+        });
+      });
+
+      document.getElementById("btn-lock-rack").addEventListener("click", async () => {
+        await fetch("/api/rack/lock", { method: "POST" });
+        detectBanner.className = "banner ok";
+        detectBanner.textContent = "Neues Rack eingeloggt – Ausschlussprinzip & Track-Gedächtnis zurückgesetzt.";
+        pollState();
+      });
+
+      document.querySelectorAll("[data-det]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const backend = btn.dataset.det;
+          const res = await fetch("/api/detector", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ backend }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            detectBanner.className = "banner error";
+            detectBanner.textContent = data.detail || "Detektor nicht verfügbar.";
+          } else {
+            pollState();
+          }
+        });
+      });
+
+      // Simulator buttons
+      document.querySelectorAll("[data-pot]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await fetch("/api/simulator/shot", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "pot",
+              color: btn.dataset.pot,
+              pocket: pocketSelect.value,
+            }),
+          });
+        });
+      });
+
+      document.getElementById("btn-sim-foul").addEventListener("click", async () => {
+        await fetch("/api/simulator/shot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "foul", pocket: pocketSelect.value }),
+        });
+      });
+
+      document.getElementById("btn-sim-miss").addEventListener("click", async () => {
+        await fetch("/api/simulator/shot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "miss" }),
+        });
+      });
+
+      document.getElementById("btn-sim-double").addEventListener("click", async () => {
+        await fetch("/api/simulator/shot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "double_pot" }),
+        });
+      });
+
+      document.getElementById("btn-sim-arm").addEventListener("click", async () => {
+        await fetch("/api/simulator/shot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "obstruction" }),
+        });
+      });
+
+      document.getElementById("btn-sim-reset").addEventListener("click", async () => {
+        await fetch("/api/simulator/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rack_mode: "snooker" }),
+        });
+      });
+
+      document.getElementById("btn-sim-8ball").addEventListener("click", async () => {
+        await fetch("/api/source", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "simulator" }),
+        });
+        await fetch("/api/simulator/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rack_mode: "8ball" }),
+        });
+        pollState();
+      });
+
+      document.getElementById("btn-sim-pyramid").addEventListener("click", async () => {
+        await fetch("/api/source", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "simulator" }),
+        });
+        await fetch("/api/simulator/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rack_mode: "pyramid" }),
+        });
+        pollState();
+      });
+
+      document.getElementById("btn-baseline").addEventListener("click", async () => {
+        await fetch("/api/baseline/reset", { method: "POST" });
+      });
+
+      document.getElementById("btn-reset-cal").addEventListener("click", async () => {
+        await fetch("/api/calibration/reset", { method: "POST" });
+        await fetch("/api/auto-detect", { method: "POST" });
+      });
+
+      // Source switching
+      async function connectStream(urlOverride) {
+        const url = (urlOverride || streamUrlInput.value || "").trim();
+        detectBanner.className = "banner";
+        detectBanner.textContent = `Verbinde mit Kamera ${url || "(gespeicherte URL)"} …`;
+        const res = await fetch("/api/source", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "stream", target: url }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          if (data.target) streamUrlInput.value = data.target;
+          sourceStatus.textContent = `Aktive Quelle: Kamera ${data.target || url}`;
+          reloadFeed();
+          pollState();
+        } else {
+          detectBanner.className = "banner error";
+          detectBanner.textContent = data.detail || "Kamera nicht erreichbar.";
+        }
+      }
+
+      btnSrcCam.addEventListener("click", () => connectStream());
+
+      btnSrcSim.addEventListener("click", async () => {
+        const res = await fetch("/api/source", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "simulator" }),
+        });
+        if (res.ok) {
+          sourceStatus.textContent = "Aktive Quelle: Snooker Simulator";
+          reloadFeed();
+          pollState();
+        }
+      });
+
+      const fileInput = document.getElementById("file-upload");
+      document.getElementById("btn-src-file").addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", async () => {
+        if (!fileInput.files.length) return;
+        const fd = new FormData();
+        fd.append("file", fileInput.files[0]);
+        const res = await fetch("/api/upload-video", { method: "POST", body: fd });
+        const data = await res.json();
+        if (res.ok) {
+          sourceStatus.textContent = `Aktive Quelle: Video ${data.file}`;
+          reloadFeed();
+        } else {
+          detectBanner.className = "banner error";
+          detectBanner.textContent = data.detail || "Upload fehlgeschlagen.";
+        }
+      });
+
+      document.getElementById("btn-src-stream").addEventListener("click", () => connectStream());
+
+      const presetSelect = document.getElementById("preset-video");
+      async function loadPresetVideos() {
+        try {
+          const res = await fetch("/api/videos");
+          const data = await res.json();
+          const cur = presetSelect.value;
+          presetSelect.innerHTML = '<option value="">— Echtes Testvideo wählen —</option>';
+          (data.videos || []).forEach((v) => {
+            const opt = document.createElement("option");
+            opt.value = v;
+            opt.textContent = v;
+            if (v === cur) opt.selected = true;
+            presetSelect.append(opt);
+          });
+        } catch {}
+      }
+      loadPresetVideos();
+
+      document.getElementById("btn-src-preset").addEventListener("click", async () => {
+        const name = presetSelect.value;
+        if (!name) return;
+        const res = await fetch("/api/source", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: "file", target: name }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          sourceStatus.textContent = `Aktive Quelle: Video ${data.target}`;
+          if (data.auto_detect) {
+            detectBanner.className = `banner ${data.auto_detect.status}`;
+            detectBanner.textContent = data.auto_detect.message;
+          }
+        } else {
+          detectBanner.className = "banner error";
+          detectBanner.textContent = data.detail || "Video konnte nicht geladen werden.";
+        }
+      });
+
+      function renderEvents(events) {
+        const filtered = events.filter((e) => e.type !== "health");
+        if (!filtered.length) {
+          eventList.innerHTML = '<div class="hint">Noch keine Stoß-Events. Starte links einen Teststoß!</div>';
+          return;
+        }
+        eventList.innerHTML = filtered
+          .slice(0, 18)
+          .map((e) => {
+            const t = new Date(e.timestamp).toLocaleTimeString("de-DE", {
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+            });
+            const cls = e.is_foul ? "foul" : e.type === "ball_potted" ? "pot" : "";
+            const label =
+              e.type === "ball_potted"
+                ? `${e.ball_label} (${e.is_foul ? "Foul" : "+" + e.points}) · ${e.pocket_label}`
+                : e.message || e.type;
+            return `<div class="event-item ${cls}"><span>${label}</span><span class="event-time">${t}</span></div>`;
+          })
+          .join("");
+      }
+
+      async function pollState() {
+        try {
+          const res = await fetch("/api/state");
+          const s = await res.json();
+          healthPill.className = `pill ${s.health.level}`;
+          healthText.textContent = s.health.message;
+          clientsCount.textContent = s.connected_clients;
+          fpsPill.textContent = `${s.fps} FPS · ${s.tracker_state}`;
+          if (s.game_mode) {
+            const gmNames = { snooker: "Snooker", "8ball": "8-Ball Pool", pyramid: "Pyramide" };
+            const prefix = s.game_mode.selected === "auto" ? "Auto → " : "";
+            gamemodePill.textContent = `${prefix}${gmNames[s.game_mode.active] || s.game_mode.active}`;
+            gamemodePill.title = s.game_mode.reason || "";
+            document.querySelectorAll("[data-gm]").forEach((btn) => {
+              btn.classList.toggle("active", btn.dataset.gm === s.game_mode.selected);
+            });
+          }
+          if (s.detector) {
+            detectorPill.textContent = `${s.detector.backend.toUpperCase()} · ${s.detector.detect_ms}ms · ${s.detector.device}`;
+            document.querySelectorAll("[data-det]").forEach((btn) => {
+              btn.classList.toggle("active", btn.dataset.det === s.detector.backend);
+              if (s.detector.available && s.detector.available[btn.dataset.det] === false) {
+                btn.style.opacity = "0.45";
+              } else {
+                btn.style.opacity = "1";
+              }
+            });
+          }
+          if (s.saved_stream_url && document.activeElement !== streamUrlInput && !streamUrlInput.value) {
+            streamUrlInput.value = s.saved_stream_url;
+          }
+          btnSrcCam.classList.toggle("active", s.mode === "stream");
+          btnSrcSim.classList.toggle("active", s.mode === "simulator");
+          const srcSig = `${s.mode}|${s.source_label}`;
+          if ((lastSourceSig && srcSig !== lastSourceSig) || wasOffline) {
+            reloadFeed();
+          }
+          lastSourceSig = srcSig;
+          wasOffline = false;
+          sourceStatus.textContent = `Aktive Quelle: ${s.source_label}${s.last_error ? " (" + s.last_error + ")" : ""}`;
+          if (s.auto_detect) {
+            detectBanner.className = `banner ${s.auto_detect.status}`;
+            detectBanner.textContent = s.auto_detect.message;
+          }
+          renderEvents(s.recent_events || []);
+        } catch (err) {
+          wasOffline = true;
+          healthPill.className = "pill error";
+          healthText.textContent = "Server offline";
+        }
+      }
+
+      pollState();
+      setInterval(pollState, 900);
+    </script>
+  </body>
+</html>
