@@ -406,6 +406,7 @@ function setCameraEnabledMode(enabled) {
     setVisionHealth("ok", "Manueller Modus (Online-Sync aktiv)");
     showLiveToast("✍️ Manueller Modus aktiv – Spielmodus frei waehlbar, Punkte weiter online synchron!", "ok");
   } else {
+    if (socketConnected) setVisionHealth("ok", "Kamera-Modus aktiviert");
     showLiveToast("📷 Kamera-Modus aktiv – automatische Erkennung laeuft!", "ok");
   }
   saveState();
@@ -985,8 +986,9 @@ function setGameMode(mode, { fromCamera = false, reason = "" } = {}) {
       } catch {
         // Ignore
       }
+    } else {
+      pushMatchState();
     }
-    pushMatchState();
   }
 
   if (changed) {
