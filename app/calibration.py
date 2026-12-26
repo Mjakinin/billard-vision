@@ -497,6 +497,57 @@ class TableCalibrator:
         visible = len(self.config.pockets) - len(missing)
         return visible, missing
 
+    def refine_pockets_from_warped(self, warped: np.ndarray) -> None:
+        """
+        Automatically centers all 6 pocket zones onto the real dark circular pocket cavities
+        in the warped table image whenever Auto-Detect or manual 4-corner calibration runs.
+        Prevents pockets from ever staying misaligned after camera or corner adjustments!
+        """
+        h, w = warped.shape[:2]
+        m = self.config.margin
+        if h < m * 3 or w < m * 3:
+            return
+        lab = cv2.cvtColor(warped, cv2.COLOR_BGR2LAB).astype(np.float32)
+        L, A, B = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
+        dark_score = np.clip((72.0 - L) / 72.0, 0.0, 1.0)
+        is_red = np.clip((A - 148.0) / 25.0, 0.0, 1.0)
+        is_green = ((A < 123.0) & (L > 40.0)).astype(np.float32)
+        is_wood = ((L > 52.0) & (B > 148.0) & (A > 136.0)).astype(np.float32)
+        score_map = dark_score * (1.0 - is_red) * (1.0 - 0.85 * is_green) * (1.0 - 0.9 * is_wood)
+        r = 19
+        yy, xx = np.ogrid[-r : r + 1, -r : r + 1]
+        kern = ((xx * xx + yy * yy) <= r * r).astype(np.float32)
+        kern /= float(kern.sum())
+        conv = cv2.filter2D(score_map, cv2.CV_32F, kern, borderType=cv2.BORDER_CONSTANT)
+
+        boxes = {
+            "top_left": (m + 4.0, m + 2.0, max(0, m - 6), min(w, m + 36), max(0, m - 8), min(h, m + 26)),
+            "top_middle": (w / 2.0, m - 3.0, max(0, int(w / 2) - 32), min(w, int(w / 2) + 32), max(0, m - 20), min(h, m + 10)),
+            "top_right": (w - m - 4.0, m + 2.0, max(0, w - m - 36), min(w, w - m + 6), max(0, m - 8), min(h, m + 26)),
+            "bottom_left": (m + 4.0, h - m - 2.0, max(0, m - 6), min(w, m + 36), max(0, h - m - 26), min(h, h - m + 8)),
+            "bottom_middle": (w / 2.0, h - m + 3.0, max(0, int(w / 2) - 32), min(w, int(w / 2) + 32), max(0, h - m - 10), min(h, h - m + 20)),
+            "bottom_right": (w - m - 4.0, h - m - 2.0, max(0, w - m - 36), min(w, w - m + 6), max(0, h - m - 26), min(h, h - m + 8)),
+        }
+        for p in self.config.pockets:
+            spec = boxes.get(p.id)
+            if not spec:
+                continue
+            nx, ny, x0, x1, y0, y1 = spec
+            if x1 <= x0 or y1 <= y0:
+                continue
+            roi = conv[y0:y1, x0:x1]
+            ry, rx = np.mgrid[y0:y1, x0:x1]
+            best_map = roi - 0.0025 * np.hypot(rx - nx, ry - ny)
+            idx = int(np.argmax(best_map))
+            by, bx = divmod(idx, roi.shape[1])
+            peak = float(roi[by, bx])
+            if peak >= 0.05:
+                p.x = round(float(x0 + bx), 1)
+                p.y = round(float(y0 + by), 1)
+            else:
+                p.x = round(float(nx), 1)
+                p.y = round(float(ny), 1)
+
     def auto_detect_table(self, frame: np.ndarray, persist: bool = True) -> AutoDetectReport:
         """Automatically detects the green baize, 4 table corners, baize color, and verifies all 6 pockets."""
         h, w = frame.shape[:2]
@@ -583,6 +634,11 @@ class TableCalibrator:
 
         # Sample true median baize color in CIE-Lab from the clean green interior
         self._update_baize_lab(warped)
+
+        # Auto-center all 6 pockets onto the actual dark pocket holes on real camera tables
+        # (synthetic simulator frames already match exact nominal geometry)
+        if self.config.baize_lab.a >= 100.0:
+            self.refine_pockets_from_warped(warped)
 
         # Verify all 6 pockets
         pockets_visible, missing_pockets = self._inspect_pockets(frame.shape, warped)
@@ -720,7 +776,8 @@ class TableCalibrator:
             # current baize brightness b.l so lower camera exposures (b.l ~ 66, where static
             # corner rail/lamp shadows reach L~16..35) NEVER create a permanent false hand_mask!
             dark_sleeve_l = 12.0 if float(b.l) < 85.0 else min(85.0, float(b.l) - 26.0)
-            bright_hand_l = max(135.0, min(185.0, float(b.l) + 65.0))
+            # Patterned sweaters (white/grey knit stripes) sit at L~126..150 with neutral chroma -> catch them too!
+            bright_hand_l = max(126.0, min(185.0, float(b.l) + 44.0))
             min_non_green_a = max(125.0, float(b.a) + 5.0)
             non_green = (
                 (
@@ -742,7 +799,15 @@ class TableCalibrator:
         # Run morphology at half resolution. All thresholds below are in
         # original table pixels and the resulting mask is restored exactly.
         small = non_green[::2, ::2]
-        size = (open_sz // 2) | 1
+        if b.a >= 104.0:
+            # Bridge thin black/white knit-sweater stripes into one solid arm blob before opening,
+            # so striped sleeves are no longer shredded away (balls stay separate: gap > 7px).
+            small = cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+            size = 9
+            min_area = 1200
+            min_dim = 20
+        else:
+            size = (open_sz // 2) | 1
         k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
         opened = cv2.morphologyEx(small, cv2.MORPH_OPEN, k)
         ih, iw = opened.shape
@@ -750,12 +815,32 @@ class TableCalibrator:
 
         found = False
         inner_hand = np.zeros((ih, iw), dtype=np.uint8)
+        border_stubs: List[Tuple[int, int, int, int, int]] = []
         for i in range(1, num):
             x, y, bw, bh, area = stats[i]
             touches = x <= 3 or y <= 3 or x + bw >= iw - 4 or y + bh >= ih - 4
             if touches and area * 4 >= min_area and min(bw, bh) * 2 >= min_dim:
                 inner_hand[labels == i] = 255
                 found = True
+            elif touches and area * 4 >= 300:
+                border_stubs.append((i, int(x), int(y), int(bw), int(bh)))
+
+        # Bridge a wrist/watchband gap: if a sleeve stub touches the rail directly adjacent
+        # (<= 24 px) to a large interior hand blob, include both as one arm/hand!
+        if border_stubs:
+            for i in range(1, num):
+                x, y, bw, bh, area = stats[i]
+                touches = x <= 3 or y <= 3 or x + bw >= iw - 4 or y + bh >= ih - 4
+                if touches or area * 4 < min_area or min(bw, bh) * 2 < min_dim or max(bw, bh) * 2 < 60:
+                    continue
+                for si, sx, sy, sbw, sbh in border_stubs:
+                    dx = max(0, max(x - (sx + sbw), sx - (x + bw)))
+                    dy = max(0, max(y - (sy + sbh), sy - (y + bh)))
+                    if dx <= 12 and dy <= 12:
+                        inner_hand[labels == i] = 255
+                        inner_hand[labels == si] = 255
+                        found = True
+                        break
 
         if found:
             # Dilate slightly so a ball carried/nudged right by fingertips counts as touching the hand

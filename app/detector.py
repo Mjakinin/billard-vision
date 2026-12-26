@@ -1089,6 +1089,13 @@ class RawYOLOBallDetector:
             m = config.margin
             if not (m - 8 <= wx <= config.warped_width - m + 8 and m - 8 <= wy <= config.warped_height - m + 8):
                 continue
+            # For large 68mm Russian Pyramid balls that stack visibly high inside the pocket cups,
+            # also enforce the exact YOLO-calibrated pocket drop radii (0.88 * R_hole).
+            if game_mode == "pyramid" and any(
+                math.hypot(wx - p.x, wy - p.y) <= p.radius * 0.88
+                for p in config.pockets
+            ):
+                continue
 
             # Ignore fake YOLO detections landing directly on a human hand/sleeve or cue shaft!
             ix_w, iy_w = int(round(wx)), int(round(wy))
@@ -1339,11 +1346,17 @@ class CustomWarpedYOLODetector:
         self.is_cuda: bool = False
         self.device_name: str = "CPU"
         self.error: Optional[str] = None
+        self.has_pocket_class: bool = False
+        self.is_universal_ball_model: bool = False
+        self.latest_yolo_pockets: List[Tuple[float, float, float, float]] = []
         self.reload()
 
     def reload(self) -> bool:
         self._model = None
         self.available = False
+        self.has_pocket_class = False
+        self.is_universal_ball_model = False
+        self.latest_yolo_pockets = []
         self.error = None
         if not self.weights_path.exists():
             return False
@@ -1356,6 +1369,15 @@ class CustomWarpedYOLODetector:
                 f"CUDA: {torch.cuda.get_device_name(0)}" if self.is_cuda else "CPU"
             )
             self._model = YOLO(str(self.weights_path))
+            names = getattr(self._model, "names", {}) or {}
+            lower_names = {str(v).lower() for v in names.values()}
+            self.has_pocket_class = any(
+                v in ("pocket", "pockets") for v in lower_names
+            )
+            self.is_universal_ball_model = (
+                ("ball" in lower_names or "balls" in lower_names)
+                and lower_names.issubset({"ball", "balls", "pocket", "pockets"})
+            ) or (len(names) == 1 and "0" in lower_names)
             self.available = True
             return True
         except Exception as exc:
@@ -1376,8 +1398,9 @@ class CustomWarpedYOLODetector:
         config = calibrator.config
         wh, ww = warped_frame.shape[:2]
         names = getattr(self._model, "names", {}) or {}
-        is_single_ball_cls = len(names) == 1 and str(next(iter(names.values()), "")).lower() in ("ball", "balls", "0")
-        # For 1-class universal ball detector use clean conf directly; for 8-class model fuse split classes
+        lower_names = {str(v).lower() for v in names.values()}
+        is_single_ball_cls = ("ball" in lower_names) or ("balls" in lower_names) or (len(names) == 1 and "0" in lower_names)
+        # For 1-class / 2-class universal ball(+pocket) detector use clean conf directly; for 8-class model fuse split classes
         raw_conf = self.conf_threshold if is_single_ball_cls else min(0.12, self.conf_threshold * 0.5)
         results = self._model.predict(
             warped_frame,
@@ -1387,6 +1410,7 @@ class CustomWarpedYOLODetector:
             verbose=False,
             device=0 if self.is_cuda else "cpu",
         )
+        self.latest_yolo_pockets = []
         if not results or results[0].boxes is None or len(results[0].boxes) == 0:
             return [], []
 
@@ -1407,21 +1431,44 @@ class CustomWarpedYOLODetector:
             conf = float(confs[idx])
             cid = int(cls_ids[idx])
             cname = str(names.get(cid, "")).lower()
-            if not is_single_ball_cls and cname not in self.SNOOKER_CLASSES:
-                continue
             wx = 0.5 * (x1 + x2)
             wy = 0.5 * (y1 + y2)
+            if cname in ("pocket", "pockets"):
+                if conf >= 0.30:
+                    pr = float(np.clip(0.25 * ((x2 - x1) + (y2 - y1)), 14.0, 34.0))
+                    self.latest_yolo_pockets.append((wx, wy, pr, conf))
+                continue
+            if not is_single_ball_cls and cname not in self.SNOOKER_CLASSES:
+                continue
             if not (m - 8 <= wx <= ww - m + 8 and m - 8 <= wy <= wh - m + 8):
                 continue
-            # Ignore balls that have ALREADY dropped inside a leather pocket basket!
-            # (Playable lip balls always sit > 27-29px from pocket center; balls sitting
-            # visible inside the dark pocket hole sit <= pocket.radius, e.g. 12-18px.)
-            if any(
-                math.hypot(wx - p.x, wy - p.y) <= min(25.0, p.radius * 0.98)
+            rad = float(np.clip(0.25 * ((x2 - x1) + (y2 - y1)), 8.0, 22.0))
+            if game_mode == "pyramid":
+                # 68mm Russian Pyramid balls stacked in a corner pocket protrude to ~0.95*R,
+                # while playable jaw-hanging balls sit at >= 1.0*R (e.g. 18.8px vs 19.9px at R=19.7).
+                if any(
+                    math.hypot(wx - p.x, wy - p.y)
+                    <= (p.radius * 0.97 if self.has_pocket_class else min(18.5, p.radius * 0.92))
+                    for p in config.pockets
+                ):
+                    continue
+            else:
+                # A full ball on the lip can straddle the drop boundary by 1–2 px
+                # as the predicted centre jitters. Keep the inner pocket excluded.
+                lip_margin = 2.0 if conf >= 0.72 and rad >= 13.8 else 0.0
+                if any(
+                    math.hypot(wx - p.x, wy - p.y)
+                    <= (p.radius * 0.88 - lip_margin if self.has_pocket_class else min(15.5, p.radius * 0.78))
+                    for p in config.pockets
+                ):
+                    continue
+            # Reject tiny, weak half-crescents of already-potted balls peeking from under the pocket rim
+            # (real playable lip-hanging balls have r >= 13.8px and YOLO conf >= 0.80).
+            if rad < 12.6 and conf < 0.72 and any(
+                math.hypot(wx - p.x, wy - p.y) <= p.radius * 1.25
                 for p in config.pockets
             ):
                 continue
-            rad = float(np.clip(0.25 * ((x2 - x1) + (y2 - y1)), 8.0, 22.0))
 
             matched = None
             for cl in clusters:
@@ -1590,7 +1637,7 @@ class DetectorManager:
             and self.custom_yolo_snooker.available
             and (
                 game_mode == "snooker"
-                or len(getattr(self.custom_yolo_snooker._model, "names", {}) or {}) == 1
+                or self.custom_yolo_snooker.is_universal_ball_model
             )
         ):
             balls, apps = self.custom_yolo_snooker.detect_warped_with_appearances(

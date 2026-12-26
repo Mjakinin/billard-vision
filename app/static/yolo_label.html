@@ -13,6 +13,7 @@
       --text: #eef6f1;
       --muted: #93b0a0;
       --accent: #34d399;
+      --cyan: #22d3ee;
       --gold: #f59e0b;
       --danger: #ef4444;
     }
@@ -38,8 +39,9 @@
     }
     .brand {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
     }
     .brand h1 {
       margin: 0;
@@ -61,32 +63,39 @@
       border-color: #10b981;
       color: #6ee7b7;
     }
+    .badge.cyan {
+      background: #083344;
+      border-color: #06b6d4;
+      color: #67e8f9;
+    }
     .controls {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
     }
     button, a.btn {
       appearance: none;
       border: 1px solid var(--border);
       background: var(--panel2);
       color: var(--text);
-      padding: 7px 12px;
+      padding: 7px 11px;
       border-radius: 8px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       transition: background 0.12s, border-color 0.12s, transform 0.08s;
     }
     button:hover, a.btn:hover { background: #1d3a2e; border-color: #35634d; }
     button:active { transform: translateY(1px); }
     button.primary { background: #059669; border-color: #10b981; color: #fff; }
     button.primary:hover { background: #10b981; }
+    button.cyan { background: #0e7490; border-color: #22d3ee; color: #ecfeff; }
+    button.cyan:hover { background: #0891b2; }
     button.gold { background: #b45309; border-color: #f59e0b; color: #fff; }
     button.gold:hover { background: #d97706; }
     button.danger { background: #7f1d1d; border-color: #ef4444; color: #fee2e2; }
@@ -105,9 +114,9 @@
       flex: 1;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 12px 16px 16px;
-      max-width: 1400px;
+      gap: 9px;
+      padding: 10px 16px 16px;
+      max-width: 1420px;
       width: 100%;
       margin: 0 auto;
     }
@@ -116,20 +125,71 @@
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 8px 12px;
     }
+    .pocket-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(8, 51, 68, 0.42);
+      border: 1px solid rgba(34, 211, 238, 0.32);
+      border-radius: 10px;
+      padding: 7px 12px;
+    }
+    .view-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(30, 20, 24, 0.55);
+      border: 1px solid rgba(239, 68, 68, 0.32);
+      border-radius: 10px;
+      padding: 7px 12px;
+    }
+    button.toggle-on {
+      background: #065f46;
+      border-color: #34d399;
+      color: #ecfdf5;
+      box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.45);
+    }
+    button.toggle-warn {
+      background: #9a3412;
+      border-color: #fb923c;
+      color: #ffedd5;
+      box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.45);
+    }
+    .red-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 6px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      font-size: 12px;
+      font-weight: 700;
+      color: #fecaca;
+    }
+    .pocket-tip {
+      font-size: 12px;
+      color: #bae6fd;
+      line-height: 1.35;
+    }
     .palette {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
     }
     .swatch {
-      padding: 6px 10px;
+      padding: 6px 9px;
       border-radius: 8px;
       border: 2px solid transparent;
       background: var(--panel2);
@@ -139,16 +199,25 @@
       cursor: pointer;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
+    }
+    .swatch.is-pocket {
+      background: #0c3547;
+      border-color: rgba(34, 211, 238, 0.35);
+      color: #a5f3fc;
     }
     .swatch.selected {
       border-color: #fff;
       background: #23493a;
       box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.45);
     }
+    .swatch.is-pocket.selected {
+      background: #0e7490;
+      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.55);
+    }
     .dot {
-      width: 12px;
-      height: 12px;
+      width: 11px;
+      height: 11px;
       border-radius: 50%;
       border: 1px solid rgba(255,255,255,0.5);
       display: inline-block;
@@ -157,7 +226,7 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       font-size: 12.5px;
       color: var(--muted);
     }
@@ -176,7 +245,7 @@
     canvas {
       display: block;
       width: 100%;
-      max-width: 1180px;
+      max-width: 1220px;
       height: auto;
       cursor: crosshair;
       user-select: none;
@@ -214,6 +283,17 @@
       background: linear-gradient(90deg, #10b981, #34d399);
       transition: width 0.25s ease;
     }
+    .toast-inline {
+      display: none;
+      padding: 7px 12px;
+      border-radius: 8px;
+      background: rgba(14, 116, 144, 0.28);
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      color: #cffafe;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .toast-inline.show { display: block; }
     .footer-bar {
       display: flex;
       flex-wrap: wrap;
@@ -230,8 +310,8 @@
     .thumb {
       position: relative;
       flex: 0 0 auto;
-      width: 96px;
-      height: 52px;
+      width: 98px;
+      height: 54px;
       border-radius: 6px;
       overflow: hidden;
       border: 2px solid var(--border);
@@ -240,6 +320,7 @@
     }
     .thumb.current { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
     .thumb.verified { border-color: #10b981; }
+    .thumb.has-pockets { border-bottom-color: var(--cyan); }
     .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .thumb .tag {
       position: absolute;
@@ -249,10 +330,21 @@
       font-weight: 700;
       padding: 1px 4px;
       border-radius: 4px;
-      background: rgba(0,0,0,0.72);
+      background: rgba(0,0,0,0.75);
       color: #fbbf24;
     }
     .thumb.verified .tag { color: #34d399; }
+    .thumb .ptag {
+      position: absolute;
+      bottom: 2px;
+      left: 2px;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(8, 51, 68, 0.86);
+      color: #67e8f9;
+    }
     .hints {
       font-size: 12px;
       color: var(--muted);
@@ -272,9 +364,10 @@
   <header>
     <div class="brand">
       <a class="btn" href="/">← Studio</a>
-      <h1>🎯 Custom YOLO Snooker Trainer</h1>
+      <h1>🎯 Custom YOLO Snooker Studio</h1>
       <span id="model-badge" class="badge">Standard YOLO aktiv</span>
       <span id="progress-badge" class="badge">0 / 0 bestätigt</span>
+      <span id="pockets-badge" class="badge cyan">🕳️ 0 / 0 mit 6 Löchern</span>
     </div>
     <div class="controls">
       <button id="btn-capture" class="primary">📸 1 Bild knipsen</button>
@@ -290,32 +383,61 @@
       <div id="train-pct" style="font-size:12px; font-weight:700; min-width:44px; text-align:right;">0%</div>
     </div>
 
+    <div id="toast-inline" class="toast-inline"></div>
+
     <div class="toolbar">
       <div class="palette" id="palette"></div>
       <div class="counts-bar" id="counts-bar">Noch kein Bild ausgewählt</div>
+    </div>
+
+    <div class="view-bar">
+      <div class="controls">
+        <button id="btn-toggle-overlay" title="Komplettes Overlay ein- oder ausblenden, um das reine Rohbild zu sehen (Taste H)">👁️ Overlay: AN (H)</button>
+        <button id="btn-red-mode" title="Rot-Anzeige umschalten: Voll → nur Mittelpunkt-Punkt (perfekt fürs 15er-Dreieck!) → Aus (Taste R)">🔴 Rot: Voll (R)</button>
+        <button id="btn-add-mode" title="Jeder Linksklick setzt garantiert eine neue Kugel – greift keine Nachbarkugel (Taste A oder Shift+Klick)">➕ Neu-Klick: AUS (A)</button>
+        <button id="btn-loupe" title="2,5× Lupe um den Mauszeiger fürs dichte Rot-Dreieck ein-/ausschalten (Taste M)">🔍 Lupe: AUS (M)</button>
+      </div>
+      <div class="red-stepper">
+        <span>🔴 Einzel-Check:</span>
+        <button id="btn-red-prev" title="Vorherige rote Kugel einzeln hervorheben (Taste Q)">◀ (Q)</button>
+        <span id="red-focus-label" style="min-width:64px; text-align:center;">Alle</span>
+        <button id="btn-red-next" title="Nächste rote Kugel einzeln hervorheben (Taste E)">(E) ▶</button>
+        <button id="btn-red-del" class="danger" style="display:none; padding:5px 8px;" title="Nur diese hervorgehobene Rote löschen (Taste X)">✕ (X)</button>
+        <button id="btn-red-clear" style="display:none; padding:5px 8px;" title="Einzel-Fokus beenden (Esc)">Alle</button>
+      </div>
+    </div>
+
+    <div class="pocket-bar">
+      <div class="pocket-tip">
+        <strong>🕳️ Loch-Modus (Taste 9):</strong> Außenring (Cyan) exakt auf den braunen Lochrand ziehen &amp; per <strong>Mausrad (Hover + Scroll)</strong> skalieren. Der <em>gestrichelte Innenring (88%)</em> zeigt die Fallgrenze: Kugel-Mitte innen = versenkt, Kugel-Mitte außen = hängt noch auf der Lippe!
+      </div>
+      <div class="controls">
+        <button id="btn-copy-pockets" class="cyan" title="Kopiert die 6 Löcher vom letzten Bild mit Löchern (Taste P)">📋 Löcher kopieren (P)</button>
+        <button id="btn-apply-session" class="cyan" title="Überträgt diese 6 Löcher auf alle Bilder derselben Kamera-Serie (±5 Min)">⚡ Auf Serie anwenden</button>
+        <button id="btn-next-nopocket" title="Springt direkt zum nächsten Bild ohne 6 Löcher (Taste N)">⏭ Nächstes ohne 6 Löcher (N)</button>
+        <button id="btn-autofill-pockets" class="gold" title="Lernt aus deinen ~10–20 gelabelten Bildern und füllt automatisch alle restlichen Bilder mit 6 Löchern">🤖 Rest auto-füllen (KI)</button>
+      </div>
     </div>
 
     <div class="canvas-wrap" id="canvas-wrap">
       <canvas id="canvas" width="1000" height="520" style="display:none;"></canvas>
       <div id="empty-state" class="empty-state">
         <h2>Noch keine Bilder aufgenommen</h2>
-        <p>Klick oben auf <strong>📸 1 Bild knipsen</strong> oder <strong>⏺ Auto-Capture</strong>, stoß 1–2 Minuten locker ein paar Bälle über den Tisch (Startdreieck, rote Haufen, offener Tisch, gern auch mal Hand/Kö ins Bild!) — und korrigiere danach pro Bild in 5 Sekunden die 1–2 fehlenden Kreise.</p>
+        <p>Klick oben auf <strong>📸 1 Bild knipsen</strong> oder <strong>⏺ Auto-Capture</strong> und korrigiere Kreise super schnell per <strong>Links-Klick ziehen</strong> &amp; <strong>Hover + Mausrad</strong>.</p>
       </div>
     </div>
 
     <div class="footer-bar">
       <div class="controls">
         <button id="btn-prev">← Zurück</button>
-        <button id="btn-verify" class="primary">✓ Bestätigen & Nächstes (Space)</button>
+        <button id="btn-verify" class="primary">✓ Bestätigen &amp; Nächstes (Space)</button>
         <button id="btn-next">Weiter →</button>
         <button id="btn-undo">↶ Undo (Z)</button>
         <button id="btn-delete" class="danger">🗑 Bild löschen</button>
       </div>
       <div class="hints">
-        <kbd>Links-Klick</kbd> Kugel setzen / umfärben / ziehen &nbsp;·&nbsp;
-        <kbd>Rechts-Klick</kbd> Kugel löschen &nbsp;·&nbsp;
-        <kbd>1</kbd>–<kbd>8</kbd> Farbe wählen &nbsp;·&nbsp;
-        <kbd>Space</kbd> Bestätigen & weiter
+        <kbd>H</kbd> Overlay aus · <kbd>R</kbd> Rot: Voll/Punkt/Aus · <kbd>Q</kbd>/<kbd>E</kbd> Rot einzeln · <kbd>A</kbd> / <kbd>Shift+Klick</kbd> immer neu setzen · <kbd>M</kbd> Lupe ·
+        <kbd>Ziehen</kbd> schieben · <kbd>Scroll</kbd> Größe · <kbd>Rechtsklick</kbd> löschen
       </div>
     </div>
 
@@ -332,20 +454,39 @@
       { id: "pink",   label: "Pink",    key: "6", color: "#f472b6" },
       { id: "black",  label: "Schwarz", key: "7", color: "#94a3b8" },
       { id: "white",  label: "Weiß",    key: "8", color: "#ffffff" },
+      { id: "pocket", label: "Loch",    key: "9", color: "#22d3ee", isPocket: true },
     ];
     const CLASS_MAP = Object.fromEntries(CLASSES.map(c => [c.id, c]));
 
-    let activeClass = "red";
+    let activeClass = "pocket";
     let items = [];
     let currentIdx = -1;
     let currentImg = null;
     let undoStack = [];
     let autoCapTimer = null;
     let trainPollTimer = null;
+    let toastTimer = null;
     let dragIdx = -1;
     let dragMoved = false;
     let dragStart = null;
-    const DEFAULT_R = 14.5;
+    let hoverIdx = -1;
+    let lastPocketsClipboard = [];
+    let overlayHidden = false;
+    let redMode = "full"; // "full" | "dot" | "off"
+    let forceAddMode = false;
+    let loupeEnabled = false;
+    let mouseCanvasPt = null;
+    let redFocusOrdinal = -1; // -1 = all reds normal; 0..N-1 = spotlight single red
+    const DEFAULT_BALL_R = 14.5;
+    const DEFAULT_POCKET_R = 21.0;
+
+    const btnToggleOverlay = document.getElementById("btn-toggle-overlay");
+    const btnRedMode = document.getElementById("btn-red-mode");
+    const btnAddMode = document.getElementById("btn-add-mode");
+    const btnLoupe = document.getElementById("btn-loupe");
+    const redFocusLabel = document.getElementById("red-focus-label");
+    const btnRedDel = document.getElementById("btn-red-del");
+    const btnRedClear = document.getElementById("btn-red-clear");
 
     const canvas = document.getElementById("canvas");
     const ctx = canvas.getContext("2d");
@@ -354,19 +495,104 @@
     const countsBar = document.getElementById("counts-bar");
     const filmstripEl = document.getElementById("filmstrip");
     const progressBadge = document.getElementById("progress-badge");
+    const pocketsBadge = document.getElementById("pockets-badge");
     const modelBadge = document.getElementById("model-badge");
     const btnAutoCap = document.getElementById("btn-autocap");
     const trainBanner = document.getElementById("train-banner");
     const trainMsg = document.getElementById("train-msg");
     const trainFill = document.getElementById("train-fill");
     const trainPct = document.getElementById("train-pct");
+    const toastInline = document.getElementById("toast-inline");
+
+    function showToast(msg) {
+      clearTimeout(toastTimer);
+      toastInline.textContent = msg;
+      toastInline.classList.add("show");
+      toastTimer = setTimeout(() => toastInline.classList.remove("show"), 4200);
+    }
+
+    function countPockets(it) {
+      return (it?.boxes || []).filter(b => b.cls === "pocket").length;
+    }
+
+    function countBalls(it) {
+      return (it?.boxes || []).filter(b => b.cls !== "pocket").length;
+    }
+
+    function getRedBoxIndices(it) {
+      if (!it || !it.boxes) return [];
+      const res = [];
+      it.boxes.forEach((b, i) => {
+        if (b.cls === "red") res.push(i);
+      });
+      // Sort left-to-right, top-to-bottom so stepping Q/E moves smoothly across the red triangle!
+      res.sort((ia, ib) => {
+        const a = it.boxes[ia], b = it.boxes[ib];
+        return Math.abs(a.x - b.x) > 14 ? a.x - b.x : a.y - b.y;
+      });
+      return res;
+    }
+
+    function getFocusedRedBoxIdx() {
+      const it = curItem();
+      const reds = getRedBoxIndices(it);
+      if (redFocusOrdinal < 0 || reds.length === 0) return -1;
+      if (redFocusOrdinal >= reds.length) redFocusOrdinal = reds.length - 1;
+      return reds[redFocusOrdinal];
+    }
+
+    function updateViewControls() {
+      btnToggleOverlay.textContent = overlayHidden ? "🙈 Overlay: AUS (H)" : "👁️ Overlay: AN (H)";
+      btnToggleOverlay.classList.toggle("toggle-warn", overlayHidden);
+
+      const redText = redMode === "full" ? "🔴 Rot: Voll (R)" : redMode === "dot" ? "🔴 Rot: Punkt (R)" : "🔴 Rot: AUS (R)";
+      btnRedMode.textContent = redText;
+      btnRedMode.classList.toggle("toggle-on", redMode === "dot");
+      btnRedMode.classList.toggle("toggle-warn", redMode === "off");
+
+      btnAddMode.textContent = forceAddMode ? "➕ Neu-Klick: AN (A)" : "➕ Neu-Klick: AUS (A)";
+      btnAddMode.classList.toggle("toggle-on", forceAddMode);
+
+      btnLoupe.textContent = loupeEnabled ? "🔍 Lupe: AN (M)" : "🔍 Lupe: AUS (M)";
+      btnLoupe.classList.toggle("toggle-on", loupeEnabled);
+
+      const reds = getRedBoxIndices(curItem());
+      if (redFocusOrdinal >= 0 && reds.length > 0) {
+        if (redFocusOrdinal >= reds.length) redFocusOrdinal = reds.length - 1;
+        redFocusLabel.textContent = `Rot ${redFocusOrdinal + 1}/${reds.length}`;
+        btnRedDel.style.display = "inline-flex";
+        btnRedClear.style.display = "inline-flex";
+      } else {
+        redFocusOrdinal = -1;
+        redFocusLabel.textContent = `Alle (${reds.length})`;
+        btnRedDel.style.display = "none";
+        btnRedClear.style.display = "none";
+      }
+    }
+
+    function stepRedFocus(dir) {
+      const reds = getRedBoxIndices(curItem());
+      if (reds.length === 0) {
+        showToast("Keine roten Kugeln auf diesem Bild vorhanden.");
+        return;
+      }
+      if (overlayHidden) overlayHidden = false;
+      if (redMode === "off") redMode = "dot";
+      if (redFocusOrdinal < 0) {
+        redFocusOrdinal = dir > 0 ? 0 : reds.length - 1;
+      } else {
+        redFocusOrdinal = (redFocusOrdinal + dir + reds.length) % reds.length;
+      }
+      updateViewControls();
+      draw();
+    }
 
     function buildPalette() {
       paletteEl.innerHTML = "";
       for (const c of CLASSES) {
         const btn = document.createElement("button");
-        btn.className = "swatch" + (c.id === activeClass ? " selected" : "");
-        btn.innerHTML = `<span class="dot" style="background:${c.color}"></span><span>${c.key}: ${c.label}</span>`;
+        btn.className = "swatch" + (c.isPocket ? " is-pocket" : "") + (c.id === activeClass ? " selected" : "");
+        btn.innerHTML = `<span class="dot" style="background:${c.color}"></span><span>${c.key}: ${c.isPocket ? "🕳️ " : ""}${c.label}</span>`;
         btn.onclick = () => { activeClass = c.id; buildPalette(); };
         paletteEl.appendChild(btn);
       }
@@ -380,13 +606,16 @@
       const it = curItem();
       if (!it) return;
       undoStack.push(JSON.stringify(it.boxes));
-      if (undoStack.length > 30) undoStack.shift();
+      if (undoStack.length > 40) undoStack.shift();
     }
 
     function updateBadges() {
       const verified = items.filter(i => i.verified).length;
+      const with6 = items.filter(i => countPockets(i) >= 6).length;
       progressBadge.textContent = `${verified} / ${items.length} bestätigt`;
       progressBadge.className = "badge" + (verified >= 20 ? " active" : "");
+      pocketsBadge.textContent = `🕳️ ${with6} / ${items.length} mit 6 Löchern`;
+      pocketsBadge.className = "badge " + (with6 >= Math.max(12, Math.floor(items.length * 0.85)) ? "active" : "cyan");
     }
 
     function updateCounts() {
@@ -395,21 +624,27 @@
         countsBar.textContent = "Noch kein Bild ausgewählt";
         return;
       }
-      const cnt = {};
-      for (const b of it.boxes) cnt[b.cls] = (cnt[b.cls] || 0) + 1;
-      const parts = CLASSES.filter(c => cnt[c.id]).map(c =>
-        `<span style="color:${c.color};font-weight:700">${cnt[c.id]}× ${c.label}</span>`
-      );
+      const pCount = countPockets(it);
+      const bCount = countBalls(it);
+      const rCount = getRedBoxIndices(it).length;
+      const pColor = pCount === 6 ? "#34d399" : "#22d3ee";
+      const rColor = rCount === 15 ? "#34d399" : "#fca5a5";
       const status = it.verified ? `<span style="color:#34d399;font-weight:700">✓ Bestätigt</span>` : `<span style="color:#fbbf24">● Offen</span>`;
-      countsBar.innerHTML = `${status} · <strong>Bild ${currentIdx + 1}/${items.length}</strong> · <strong>${it.boxes.length} Kugeln</strong> · ${parts.join(" · ")}`;
+      const hovTxt = (hoverIdx >= 0 && it.boxes[hoverIdx])
+        ? ` · <span style="color:#67e8f9">Hover: ${CLASS_MAP[it.boxes[hoverIdx].cls]?.label || ""} r=${Number(it.boxes[hoverIdx].r || DEFAULT_BALL_R).toFixed(1)}px</span>`
+        : "";
+      countsBar.innerHTML = `${status} · <strong>Bild ${currentIdx + 1}/${items.length}</strong> · <strong>${bCount} Kugeln</strong> (<span style="color:${rColor};font-weight:700">${rCount} Rot</span>) · <span style="color:${pColor};font-weight:700">${pCount}/6 Löcher</span>${hovTxt}`;
+      updateViewControls();
     }
 
     function renderFilmstrip() {
       filmstripEl.innerHTML = "";
       items.forEach((it, idx) => {
+        const pCount = countPockets(it);
         const div = document.createElement("div");
-        div.className = "thumb" + (idx === currentIdx ? " current" : "") + (it.verified ? " verified" : "");
-        div.innerHTML = `<img src="${it.image_url}" loading="lazy" /><span class="tag">${it.verified ? "✓" : (idx + 1)} (${it.boxes.length})</span>`;
+        div.className = "thumb" + (idx === currentIdx ? " current" : "") + (it.verified ? " verified" : "") + (pCount >= 6 ? " has-pockets" : "");
+        const pBadge = pCount > 0 ? `<span class="ptag">🕳️${pCount}</span>` : "";
+        div.innerHTML = `<img src="${it.image_url}" loading="lazy" /><span class="tag">${it.verified ? "✓" : (idx + 1)} (${countBalls(it)})</span>${pBadge}`;
         div.onclick = () => selectIndex(idx);
         filmstripEl.appendChild(div);
       });
@@ -428,33 +663,140 @@
       canvas.height = it.height || 520;
       ctx.drawImage(currentImg, 0, 0, canvas.width, canvas.height);
 
-      for (const b of it.boxes) {
-        const meta = CLASS_MAP[b.cls] || CLASS_MAP.red;
-        const r = b.r || DEFAULT_R;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
-        ctx.lineWidth = 2.6;
-        ctx.strokeStyle = meta.color;
-        ctx.stroke();
+      const focusedRedIdx = getFocusedRedBoxIdx();
 
-        // Tiny center cross for pinpoint placement
-        ctx.beginPath();
-        ctx.moveTo(b.x - 3, b.y); ctx.lineTo(b.x + 3, b.y);
-        ctx.moveTo(b.x, b.y - 3); ctx.lineTo(b.x, b.y + 3);
-        ctx.lineWidth = 1.2;
+      if (!overlayHidden) {
+        // Draw pockets first so ball circles stay crisp on top when a ball hangs right on a pocket lip!
+        const drawOrder = it.boxes
+          .map((b, i) => ({ b, i }))
+          .sort((a, b) => {
+            if (a.i === focusedRedIdx) return 1;
+            if (b.i === focusedRedIdx) return -1;
+            return (a.b.cls === "pocket" ? 0 : 1) - (b.b.cls === "pocket" ? 0 : 1);
+          });
+
+        for (const { b, i } of drawOrder) {
+          const isPocket = b.cls === "pocket";
+          const isRed = b.cls === "red";
+          const isFocusedRed = i === focusedRedIdx;
+          if (isRed && redMode === "off" && !isFocusedRed) continue;
+
+          const isHover = i === hoverIdx || i === dragIdx;
+          const meta = CLASS_MAP[b.cls] || CLASS_MAP.red;
+          const r = b.r || (isPocket ? DEFAULT_POCKET_R : DEFAULT_BALL_R);
+
+          if (isPocket) {
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+            ctx.lineWidth = isHover ? 3.2 : 2.3;
+            ctx.strokeStyle = isHover ? "#ffffff" : "#22d3ee";
+            ctx.stroke();
+
+            ctx.save();
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, r * 0.88, 0, Math.PI * 2);
+            ctx.lineWidth = 1.3;
+            ctx.strokeStyle = "rgba(103, 232, 249, 0.72)";
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.beginPath();
+            ctx.moveTo(b.x - 5, b.y); ctx.lineTo(b.x + 5, b.y);
+            ctx.moveTo(b.x, b.y - 5); ctx.lineTo(b.x, b.y + 5);
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = "#67e8f9";
+            ctx.stroke();
+
+            if (isHover) {
+              const label = `Loch r=${r.toFixed(1)}`;
+              ctx.font = "700 11px system-ui, sans-serif";
+              const tw = ctx.measureText(label).width;
+              const tx = Math.max(4, Math.min(canvas.width - tw - 10, b.x - tw / 2));
+              const ty = b.y > 45 ? b.y - r - 6 : b.y + r + 15;
+              ctx.fillStyle = "rgba(8, 51, 68, 0.9)";
+              ctx.fillRect(tx - 4, ty - 11, tw + 8, 15);
+              ctx.fillStyle = "#cffafe";
+              ctx.fillText(label, tx, ty);
+            }
+            continue;
+          }
+
+          // Compact dot mode for Reds (or dimmed non-focused reds while stepping Q/E):
+          // Makes any UNLABELED red ball inside the tight 15-red triangle jump right out!
+          if (isRed && !isFocusedRed && (redMode === "dot" || focusedRedIdx >= 0)) {
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, isHover ? 5.2 : 3.6, 0, Math.PI * 2);
+            ctx.fillStyle = isHover ? "#ffffff" : "#34d399";
+            ctx.fill();
+            ctx.lineWidth = 1.3;
+            ctx.strokeStyle = "#04120c";
+            ctx.stroke();
+            if (isHover) {
+              ctx.beginPath();
+              ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+              ctx.lineWidth = 1.8;
+              ctx.strokeStyle = "rgba(255,255,255,0.85)";
+              ctx.stroke();
+            }
+            continue;
+          }
+
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+          ctx.lineWidth = isFocusedRed ? 3.8 : (isHover ? 3.4 : 2.3);
+          ctx.strokeStyle = isFocusedRed ? "#fde047" : (isHover ? "#ffffff" : meta.color);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(b.x - 3, b.y); ctx.lineTo(b.x + 3, b.y);
+          ctx.moveTo(b.x, b.y - 3); ctx.lineTo(b.x, b.y + 3);
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = isFocusedRed ? "#fde047" : "rgba(255,255,255,0.85)";
+          ctx.stroke();
+
+          if (!isRed || isFocusedRed || isHover) {
+            const tag = isFocusedRed ? `R #${redFocusOrdinal + 1}` : (isRed ? "R" : meta.label);
+            ctx.font = "700 11px system-ui, sans-serif";
+            const tw = ctx.measureText(tag).width;
+            const tx = b.x - tw / 2;
+            const ty = b.y - r - 5;
+            ctx.fillStyle = isFocusedRed ? "rgba(113, 63, 18, 0.92)" : "rgba(0,0,0,0.72)";
+            ctx.fillRect(tx - 3, ty - 10, tw + 6, 13);
+            ctx.fillStyle = isFocusedRed ? "#fef08a" : meta.color;
+            ctx.fillText(tag, tx, ty);
+          }
+        }
+      }
+
+      // Optional 2.5x precision magnifier loupe in corner for crowded 15-red triangles!
+      if (loupeEnabled && mouseCanvasPt) {
+        const size = 180;
+        const zoom = 2.6;
+        const srcSize = size / zoom;
+        const sx = Math.max(0, Math.min(canvas.width - srcSize, mouseCanvasPt.x - srcSize / 2));
+        const sy = Math.max(0, Math.min(canvas.height - srcSize, mouseCanvasPt.y - srcSize / 2));
+        // Place loupe in the top corner opposite the cursor so it never covers your target!
+        const dx = mouseCanvasPt.x < canvas.width * 0.5 ? canvas.width - size - 14 : 14;
+        const dy = 14;
+        ctx.save();
+        ctx.fillStyle = "#040a07";
+        ctx.fillRect(dx - 3, dy - 3, size + 6, size + 6);
+        // Snapshot canvas (already includes overlays/dots!) into loupe
+        ctx.drawImage(canvas, sx, sy, srcSize, srcSize, dx, dy, size, size);
+        // Crosshair at exact cursor point inside loupe
+        const cx = dx + (mouseCanvasPt.x - sx) * zoom;
+        const cy = dy + (mouseCanvasPt.y - sy) * zoom;
         ctx.strokeStyle = "rgba(255,255,255,0.85)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - 10, cy); ctx.lineTo(cx + 10, cy);
+        ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy + 10);
         ctx.stroke();
-
-        // Compact pill label above circle (skip clutter on reds unless single)
-        const tag = b.cls === "red" ? "R" : meta.label;
-        ctx.font = "700 11px system-ui, sans-serif";
-        const tw = ctx.measureText(tag).width;
-        const tx = b.x - tw / 2;
-        const ty = b.y - r - 5;
-        ctx.fillStyle = "rgba(0,0,0,0.72)";
-        ctx.fillRect(tx - 3, ty - 10, tw + 6, 13);
-        ctx.fillStyle = meta.color;
-        ctx.fillText(tag, tx, ty);
+        ctx.strokeStyle = "#34d399";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(dx, dy, size, size);
+        ctx.restore();
       }
       updateCounts();
     }
@@ -463,13 +805,20 @@
       if (idx < 0 || idx >= items.length) {
         currentIdx = -1;
         currentImg = null;
+        hoverIdx = -1;
         draw();
         renderFilmstrip();
         return;
       }
       currentIdx = idx;
       undoStack = [];
+      hoverIdx = -1;
+      redFocusOrdinal = -1;
       const it = items[currentIdx];
+      const existingPockets = (it.boxes || []).filter(b => b.cls === "pocket");
+      if (existingPockets.length >= 6) {
+        lastPocketsClipboard = existingPockets.map(b => ({ ...b }));
+      }
       const img = new Image();
       img.onload = () => {
         if (curItem() && curItem().id === it.id) {
@@ -490,15 +839,32 @@
       };
     }
 
-    function findBoxAt(x, y) {
+    function findBoxAt(x, y, { forRightClick = false } = {}) {
       const it = curItem();
-      if (!it) return -1;
-      let best = -1, bestD = 9999;
+      if (!it || (overlayHidden && !forRightClick)) return -1;
+      const focusedRedIdx = getFocusedRedBoxIdx();
+      // Prefer activeClass kind when a ball sits right next to a pocket rim!
+      // Use tighter hit radius on balls (especially in red dot mode!) so clicking an unlabeled
+      // ball inside the packed 15-red triangle NEVER grabs a neighbor by mistake!
+      let best = -1, bestScore = 9999;
       it.boxes.forEach((b, i) => {
+        if (b.cls === "red" && redMode === "off" && i !== focusedRedIdx && !forRightClick) return;
+        const isPocket = b.cls === "pocket";
+        const r = b.r || (isPocket ? DEFAULT_POCKET_R : DEFAULT_BALL_R);
+        const hitR = isPocket
+          ? r + 5
+          : (b.cls === "red" && (redMode === "dot" || focusedRedIdx >= 0) && i !== focusedRedIdx)
+            ? 7.5
+            : Math.min(r * 0.72, 11.0);
         const d = Math.hypot(b.x - x, b.y - y);
-        if (d <= (b.r || DEFAULT_R) + 4 && d < bestD) {
-          bestD = d;
-          best = i;
+        if (d <= hitR) {
+          const sameKindBonus = (isPocket === (activeClass === "pocket")) ? -6 : 0;
+          const focusBonus = (i === focusedRedIdx) ? -8 : 0;
+          const score = d + sameKindBonus + focusBonus;
+          if (score < bestScore) {
+            bestScore = score;
+            best = i;
+          }
         }
       });
       return best;
@@ -509,36 +875,88 @@
       const it = curItem();
       if (!it) return;
       const pt = canvasCoords(ev);
-      const hit = findBoxAt(pt.x, pt.y);
+      const hit = findBoxAt(pt.x, pt.y, { forRightClick: true });
       if (hit >= 0) {
         pushUndo();
         it.boxes.splice(hit, 1);
+        hoverIdx = -1;
         draw();
         renderFilmstrip();
+        updateBadges();
       }
     });
+
+    canvas.addEventListener("wheel", ev => {
+      const it = curItem();
+      if (!it) return;
+      const pt = canvasCoords(ev);
+      const hit = dragIdx >= 0 ? dragIdx : findBoxAt(pt.x, pt.y);
+      if (hit < 0) return;
+      ev.preventDefault();
+      const b = it.boxes[hit];
+      const isPocket = b.cls === "pocket";
+      const minR = isPocket ? 12.0 : 8.0;
+      const maxR = isPocket ? 36.0 : 22.0;
+      const step = ev.shiftKey ? 1.5 : 0.6;
+      const curR = Number(b.r || (isPocket ? DEFAULT_POCKET_R : DEFAULT_BALL_R));
+      const nextR = Math.max(minR, Math.min(maxR, curR + (ev.deltaY < 0 ? step : -step)));
+      b.r = Math.round(nextR * 10) / 10;
+      hoverIdx = hit;
+      draw();
+    }, { passive: false });
 
     canvas.addEventListener("mousedown", ev => {
       if (ev.button !== 0) return;
       const it = curItem();
       if (!it) return;
       const pt = canvasCoords(ev);
-      const hit = findBoxAt(pt.x, pt.y);
+      const hit = (forceAddMode || ev.shiftKey) ? -1 : findBoxAt(pt.x, pt.y);
       if (hit >= 0) {
         dragIdx = hit;
+        hoverIdx = hit;
         dragMoved = false;
         dragStart = pt;
+        canvas.style.cursor = "grabbing";
         pushUndo();
       } else {
         pushUndo();
+        const isPocket = activeClass === "pocket";
         it.boxes.push({
           cls: activeClass,
           x: Math.round(pt.x * 10) / 10,
           y: Math.round(pt.y * 10) / 10,
-          r: DEFAULT_R,
+          r: isPocket ? DEFAULT_POCKET_R : DEFAULT_BALL_R,
         });
+        hoverIdx = it.boxes.length - 1;
+        if (overlayHidden) {
+          showToast(`➕ ${CLASS_MAP[activeClass]?.label || activeClass} hinzugefügt (Overlay noch aus – Taste H zum Prüfen)`);
+        }
         draw();
         renderFilmstrip();
+        updateBadges();
+      }
+    });
+
+    canvas.addEventListener("mousemove", ev => {
+      const it = curItem();
+      if (!it) return;
+      const pt = canvasCoords(ev);
+      mouseCanvasPt = pt;
+      if (dragIdx >= 0) return;
+      const hit = (forceAddMode || ev.shiftKey) ? -1 : findBoxAt(pt.x, pt.y);
+      if (hit !== hoverIdx || loupeEnabled) {
+        hoverIdx = hit;
+        canvas.style.cursor = hit >= 0 ? "grab" : "crosshair";
+        draw();
+      }
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      mouseCanvasPt = null;
+      if (dragIdx < 0 && (hoverIdx >= 0 || loupeEnabled)) {
+        hoverIdx = -1;
+        canvas.style.cursor = "crosshair";
+        draw();
       }
     });
 
@@ -547,12 +965,12 @@
       const it = curItem();
       if (!it || !it.boxes[dragIdx]) return;
       const pt = canvasCoords(ev);
-      if (Math.hypot(pt.x - dragStart.x, pt.y - dragStart.y) > 4) {
+      if (Math.hypot(pt.x - dragStart.x, pt.y - dragStart.y) > 2.5) {
         dragMoved = true;
       }
       if (dragMoved) {
-        it.boxes[dragIdx].x = Math.round(Math.max(10, Math.min(canvas.width - 10, pt.x)) * 10) / 10;
-        it.boxes[dragIdx].y = Math.round(Math.max(10, Math.min(canvas.height - 10, pt.y)) * 10) / 10;
+        it.boxes[dragIdx].x = Math.round(Math.max(8, Math.min(canvas.width - 8, pt.x)) * 10) / 10;
+        it.boxes[dragIdx].y = Math.round(Math.max(8, Math.min(canvas.height - 8, pt.y)) * 10) / 10;
         draw();
       }
     });
@@ -561,26 +979,113 @@
       if (dragIdx >= 0) {
         const it = curItem();
         if (it && it.boxes[dragIdx] && !dragMoved) {
-          // Click without drag on existing ball -> recolor to activeClass
-          it.boxes[dragIdx].cls = activeClass;
-          draw();
-          renderFilmstrip();
+          // Click without drag: recolor ball -> ball only (never accidentally turn pocket <-> ball!)
+          const clickedIsPocket = it.boxes[dragIdx].cls === "pocket";
+          const activeIsPocket = activeClass === "pocket";
+          if (!clickedIsPocket && !activeIsPocket) {
+            it.boxes[dragIdx].cls = activeClass;
+            draw();
+            renderFilmstrip();
+          }
         }
         dragIdx = -1;
         dragMoved = false;
+        canvas.style.cursor = hoverIdx >= 0 ? "grab" : "crosshair";
       }
     });
+
+    function copyPocketsFromPrevious() {
+      const it = curItem();
+      if (!it) return;
+      let sourcePockets = [];
+      for (let i = currentIdx - 1; i >= 0; i--) {
+        const ps = (items[i].boxes || []).filter(b => b.cls === "pocket");
+        if (ps.length >= 6) {
+          sourcePockets = ps;
+          break;
+        }
+      }
+      if (sourcePockets.length < 6 && lastPocketsClipboard.length >= 6) {
+        sourcePockets = lastPocketsClipboard;
+      }
+      if (sourcePockets.length < 6) {
+        for (let i = 0; i < items.length; i++) {
+          if (i === currentIdx) continue;
+          const ps = (items[i].boxes || []).filter(b => b.cls === "pocket");
+          if (ps.length >= 6) {
+            sourcePockets = ps;
+            break;
+          }
+        }
+      }
+      if (sourcePockets.length === 0) {
+        showToast("Noch kein anderes Bild mit 6 Löchern vorhanden – erst auf diesem Bild setzen (Taste 9)!");
+        return;
+      }
+      pushUndo();
+      it.boxes = it.boxes.filter(b => b.cls !== "pocket").concat(sourcePockets.map(b => ({ ...b })));
+      draw();
+      renderFilmstrip();
+      updateBadges();
+      showToast(`📋 ${sourcePockets.length} Löcher kopiert – bei Bedarf kurz ziehen/scrollen & Space drücken!`);
+    }
+
+    async function applyPocketsToSession() {
+      const it = curItem();
+      if (!it) return;
+      const pockets = it.boxes.filter(b => b.cls === "pocket");
+      if (pockets.length < 6) {
+        showToast(`Bitte erst alle 6 Löcher auf diesem Bild setzen (aktuell ${pockets.length}/6).`);
+        return;
+      }
+      lastPocketsClipboard = pockets.map(b => ({ ...b }));
+      await saveCurrent(false);
+      const res = await fetch("/api/yolo-label/apply-pockets-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: it.id, pockets }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.detail || "Übertragen fehlgeschlagen");
+        return;
+      }
+      const updatedSet = new Set(data.updated_ids || []);
+      items.forEach(item => {
+        if (updatedSet.has(item.id)) {
+          item.boxes = item.boxes.filter(b => b.cls !== "pocket").concat(pockets.map(p => ({ ...p })));
+        }
+      });
+      updateBadges();
+      renderFilmstrip();
+      draw();
+      showToast(`⚡ 6 Löcher auf alle ${data.updated_count} Bilder dieser Kamera-Serie übertragen!`);
+    }
+
+    function jumpToNextWithoutPockets() {
+      let nextIdx = items.findIndex((x, i) => i > currentIdx && countPockets(x) < 6);
+      if (nextIdx < 0) nextIdx = items.findIndex(x => countPockets(x) < 6);
+      if (nextIdx >= 0) {
+        selectIndex(nextIdx);
+      } else {
+        showToast("🎉 Alle Bilder haben bereits 6 Löcher! Du kannst direkt 🚀 Trainieren klicken.");
+      }
+    }
 
     async function saveCurrent(advance = false) {
       const it = curItem();
       if (!it) return;
+      const pockets = it.boxes.filter(b => b.cls === "pocket");
+      if (pockets.length >= 6) {
+        lastPocketsClipboard = pockets.map(b => ({ ...b }));
+      }
       const res = await fetch("/api/yolo-label/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: it.id, boxes: it.boxes, verified: true }),
       });
       if (!res.ok) {
-        alert("Speichern fehlgeschlagen (Status " + res.status + ") – bitte über http://maxim:8765/yolo-label öffnen!");
+        alert("Speichern fehlgeschlagen (Status " + res.status + ")");
         return;
       }
       it.verified = true;
@@ -588,13 +1093,15 @@
       renderFilmstrip();
       draw();
       if (advance) {
+        if (activeClass === "pocket") {
+          const nextNoPocket = items.findIndex((x, i) => i > currentIdx && countPockets(x) < 6);
+          if (nextNoPocket >= 0) { selectIndex(nextNoPocket); return; }
+        }
         const nextUnverified = items.findIndex((x, i) => i > currentIdx && !x.verified);
         if (nextUnverified >= 0) {
           selectIndex(nextUnverified);
-        } else {
-          const anyUnverified = items.findIndex(x => !x.verified);
-          if (anyUnverified >= 0) selectIndex(anyUnverified);
-          else if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1);
+        } else if (currentIdx + 1 < items.length) {
+          selectIndex(currentIdx + 1);
         }
       }
     }
@@ -621,24 +1128,32 @@
       else selectIndex(Math.min(currentIdx, items.length - 1));
     }
 
-    async function loadItems() {
+    async function loadItems(preserveSelection = false) {
+      const prevId = preserveSelection && curItem() ? curItem().id : null;
       const res = await fetch("/api/yolo-label/items");
       const data = await res.json();
       items = data.items || [];
       updateBadges();
       if (data.custom_yolo_active) {
-        modelBadge.textContent = "✓ Custom RTX-4070 YOLO AKTIV";
+        modelBadge.textContent = data.custom_yolo_has_pockets
+          ? "✓ Custom 2-Klassen YOLO (Kugeln + Löcher) AKTIV"
+          : "✓ Custom RTX-4070 YOLO AKTIV";
         modelBadge.className = "badge active";
       } else {
         modelBadge.textContent = "Standard YOLO aktiv";
         modelBadge.className = "badge";
       }
-      if (items.length > 0 && currentIdx < 0) {
-        const firstOpen = items.findIndex(x => !x.verified);
-        selectIndex(firstOpen >= 0 ? firstOpen : 0);
-      } else {
-        renderFilmstrip();
-        draw();
+      if (items.length > 0) {
+        if (prevId) {
+          const idx = items.findIndex(x => x.id === prevId);
+          selectIndex(idx >= 0 ? idx : 0);
+        } else if (currentIdx < 0) {
+          const firstOpen = items.findIndex(x => !x.verified);
+          selectIndex(firstOpen >= 0 ? firstOpen : 0);
+        } else {
+          renderFilmstrip();
+          draw();
+        }
       }
       if (data.train_status && data.train_status.state && data.train_status.state !== "idle") {
         renderTrainStatus(data.train_status);
@@ -648,15 +1163,21 @@
       }
     }
 
-    function renderTrainStatus(st) {
+    function renderTrainStatus(st, fromPolling = false) {
       trainBanner.classList.add("show");
       trainMsg.textContent = st.message || st.state;
       const pct = Math.max(0, Math.min(100, Number(st.progress || 0)));
       trainFill.style.width = pct + "%";
       trainPct.textContent = Math.round(pct) + "%";
       if (st.state === "done") {
-        modelBadge.textContent = "✓ Custom RTX-4070 YOLO AKTIV";
-        modelBadge.className = "badge active";
+        if (st.pockets_filled !== undefined) {
+          if (fromPolling) loadItems(true);
+        } else {
+          modelBadge.textContent = st.has_pockets
+            ? "✓ Custom 2-Klassen YOLO (Kugeln + Löcher) AKTIV"
+            : "✓ Custom RTX-4070 YOLO AKTIV";
+          modelBadge.className = "badge active";
+        }
       }
     }
 
@@ -665,13 +1186,58 @@
       trainPollTimer = setInterval(async () => {
         const res = await fetch("/api/yolo-label/train-status");
         const st = await res.json();
-        renderTrainStatus(st);
         if (st.state === "done" || st.state === "error" || st.state === "idle") {
           clearInterval(trainPollTimer);
           trainPollTimer = null;
         }
+        renderTrainStatus(st, true);
       }, 1500);
     }
+
+    btnToggleOverlay.onclick = (ev) => {
+      ev.currentTarget.blur();
+      overlayHidden = !overlayHidden;
+      updateViewControls();
+      draw();
+    };
+    btnRedMode.onclick = (ev) => {
+      ev.currentTarget.blur();
+      redMode = redMode === "full" ? "dot" : redMode === "dot" ? "off" : "full";
+      if (redMode === "off") redFocusOrdinal = -1;
+      updateViewControls();
+      draw();
+    };
+    btnAddMode.onclick = (ev) => {
+      ev.currentTarget.blur();
+      forceAddMode = !forceAddMode;
+      updateViewControls();
+    };
+    btnLoupe.onclick = (ev) => {
+      ev.currentTarget.blur();
+      loupeEnabled = !loupeEnabled;
+      updateViewControls();
+      draw();
+    };
+    document.getElementById("btn-red-prev").onclick = (ev) => { ev.currentTarget.blur(); stepRedFocus(-1); };
+    document.getElementById("btn-red-next").onclick = (ev) => { ev.currentTarget.blur(); stepRedFocus(1); };
+    btnRedClear.onclick = (ev) => {
+      ev.currentTarget.blur();
+      redFocusOrdinal = -1;
+      updateViewControls();
+      draw();
+    };
+    btnRedDel.onclick = (ev) => {
+      ev.currentTarget.blur();
+      const it = curItem();
+      const boxIdx = getFocusedRedBoxIdx();
+      if (!it || boxIdx < 0) return;
+      pushUndo();
+      it.boxes.splice(boxIdx, 1);
+      hoverIdx = -1;
+      draw();
+      renderFilmstrip();
+      updateBadges();
+    };
 
     document.getElementById("btn-capture").onclick = () => captureOne(true);
     btnAutoCap.onclick = () => {
@@ -690,12 +1256,28 @@
     document.getElementById("btn-verify").onclick = (ev) => { ev.currentTarget.blur(); saveCurrent(true); };
     document.getElementById("btn-prev").onclick = (ev) => { ev.currentTarget.blur(); if (currentIdx > 0) selectIndex(currentIdx - 1); };
     document.getElementById("btn-next").onclick = (ev) => { ev.currentTarget.blur(); if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1); };
+    document.getElementById("btn-copy-pockets").onclick = (ev) => { ev.currentTarget.blur(); copyPocketsFromPrevious(); };
+    document.getElementById("btn-apply-session").onclick = (ev) => { ev.currentTarget.blur(); applyPocketsToSession(); };
+    document.getElementById("btn-next-nopocket").onclick = (ev) => { ev.currentTarget.blur(); jumpToNextWithoutPockets(); };
+    document.getElementById("btn-autofill-pockets").onclick = async (ev) => {
+      ev.currentTarget.blur();
+      if (curItem() && countPockets(curItem()) >= 6) await saveCurrent(false);
+      const res = await fetch("/api/yolo-label/auto-pockets", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.detail || "Auto-Fill konnte nicht gestartet werden.");
+        return;
+      }
+      renderTrainStatus(data.status);
+      if (data.status.state !== "done") startTrainPolling();
+    };
     document.getElementById("btn-undo").onclick = () => {
       const it = curItem();
       if (!it || !undoStack.length) return;
       it.boxes = JSON.parse(undoStack.pop());
       draw();
       renderFilmstrip();
+      updateBadges();
     };
     document.getElementById("btn-delete").onclick = () => deleteCurrent();
     document.getElementById("btn-train").onclick = async () => {
@@ -718,13 +1300,54 @@
     window.addEventListener("keydown", ev => {
       if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
       const k = ev.key.toLowerCase();
-      const byKey = CLASSES.find(c => c.key === k) || (k === "w" ? CLASS_MAP.white : null);
+      const byKey = CLASSES.find(c => c.key === k)
+        || (k === "w" ? CLASS_MAP.white : null)
+        || (k === "l" ? CLASS_MAP.pocket : null);
       if (byKey) {
         activeClass = byKey.id;
         buildPalette();
         return;
       }
-      if (ev.code === "Space" || ev.key === "Enter") {
+      if (k === "h") {
+        ev.preventDefault();
+        btnToggleOverlay.click();
+      } else if (k === "r") {
+        ev.preventDefault();
+        btnRedMode.click();
+      } else if (k === "a") {
+        ev.preventDefault();
+        btnAddMode.click();
+      } else if (k === "m") {
+        ev.preventDefault();
+        btnLoupe.click();
+      } else if (k === "q") {
+        ev.preventDefault();
+        stepRedFocus(-1);
+      } else if (k === "e") {
+        ev.preventDefault();
+        stepRedFocus(1);
+      } else if (k === "x") {
+        if (getFocusedRedBoxIdx() >= 0) {
+          ev.preventDefault();
+          btnRedDel.click();
+        }
+      } else if (ev.key === "Escape") {
+        if (redFocusOrdinal >= 0) {
+          redFocusOrdinal = -1;
+          updateViewControls();
+          draw();
+        } else if (overlayHidden) {
+          overlayHidden = false;
+          updateViewControls();
+          draw();
+        }
+      } else if (k === "p") {
+        ev.preventDefault();
+        copyPocketsFromPrevious();
+      } else if (k === "n") {
+        ev.preventDefault();
+        jumpToNextWithoutPockets();
+      } else if (ev.code === "Space" || ev.key === "Enter") {
         ev.preventDefault();
         saveCurrent(true);
       } else if (ev.key === "ArrowLeft") {

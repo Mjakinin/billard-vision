@@ -542,7 +542,7 @@ def auto_detect_game_mode(
             active="snooker",
             auto_detected=False,
             confidence=0.0,
-            reason="Zu wenige Kugeln für Auto-Spielmodus – Standard: Snooker",
+            reason="Kein Spiel erkannt – Kugeln aufbauen oder Modus wählen",
         )
 
     n_pure_white = 0
@@ -555,7 +555,14 @@ def auto_detect_game_mode(
         is_green_bounce = (48.0 <= app.color_h <= 86.0) and (app.color_a < 108.0)
         eff_cr = app.color_ratio * 0.25 if (is_green_bounce and app.white_ratio >= 0.55) else app.color_ratio
 
-        if app.white_ratio >= 0.62 and eff_cr < 0.18 and app.black_ratio < 0.15:
+        is_warm_ivory_white = (
+            app.white_ratio >= 0.62
+            and app.body_l >= 200.0
+            and app.body_s <= 105.0
+            and app.color_s <= 165.0
+            and app.black_ratio < 0.20
+        )
+        if (app.white_ratio >= 0.60 and eff_cr < 0.20 and app.black_ratio < 0.30) or is_warm_ivory_white:
             n_pure_white += 1
             continue
 
@@ -563,12 +570,14 @@ def auto_detect_game_mode(
         if 0.17 <= app.white_ratio <= 0.72 and app.color_ratio >= 0.28 and app.black_ratio < 0.35:
             n_stripes += 1
 
-        # Solid Snooker red check
+        # Solid Snooker red & pink check (Pink is a strong Snooker-exclusive fingerprint!)
         sn_probs = score_snooker_probs(app, config)
         top_sn = max(sn_probs, key=sn_probs.get)  # type: ignore[arg-type]
         if top_sn == "red" and app.white_ratio < 0.15:
             n_solid_reds += 1
-        elif top_sn == "pink" and app.white_ratio < 0.18 and app.color_s < 192:
+        elif top_sn == "pink" and app.white_ratio < 0.18 and (
+            sn_probs.get("pink", 0.0) >= 0.65 or app.color_s < 195
+        ):
             n_snooker_pink += 1
 
         # Pool-exclusive colors (vivid orange or deep purple)
@@ -610,22 +619,41 @@ def auto_detect_game_mode(
             reason=f"8-Ball Pool erkannt ({n_stripes} Halbe, Pool-Farben)",
         )
 
-    # 4. Secondary Snooker cue (pink + 0 stripes)
+    # 4. Secondary Snooker cue (pink + 0 stripes — works even in Snooker endgame with 0 reds!)
     if n_snooker_pink >= 1 and n_stripes == 0:
         return GameModeReport(
             selected="auto",
             active="snooker",
             auto_detected=True,
-            confidence=0.82,
-            reason=f"Snooker erkannt ({n_solid_reds} Rote, Pink, 0 Halbe)",
+            confidence=0.90,
+            reason=f"Snooker erkannt (Pink, {n_solid_reds} Rote, 0 Halbe)",
         )
+
+    # 5. Best-guess ("am ehesten") when a cue ball + at least 3 object balls are visible
+    if n_total >= 4 and n_pure_white >= 1:
+        if n_stripes >= 1 or n_pool_exclusive >= 2:
+            return GameModeReport(
+                selected="auto",
+                active="8ball",
+                auto_detected=True,
+                confidence=0.68,
+                reason=f"8-Ball Pool erkannt (am ehesten · {n_total} Kugeln)",
+            )
+        if n_solid_reds >= 1 or n_stripes == 0:
+            return GameModeReport(
+                selected="auto",
+                active="snooker",
+                auto_detected=True,
+                confidence=0.70,
+                reason=f"Snooker erkannt (am ehesten · {n_total} Kugeln, 0 Halbe)",
+            )
 
     return GameModeReport(
         selected="auto",
         active="snooker",
         auto_detected=False,
-        confidence=0.5,
-        reason=f"Unklar ({n_total} Kugeln) – Standard: Snooker",
+        confidence=0.0,
+        reason=f"Kein Spiel erkannt ({n_total} Kugeln) – Kugeln aufbauen oder Modus wählen",
     )
 
 

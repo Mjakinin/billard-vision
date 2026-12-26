@@ -13,6 +13,7 @@ import numpy as np
 from app.calibration import TableCalibrator
 from app.classifier import auto_detect_game_mode
 from app.detector import DetectorManager
+from app.game.session import GameSession
 from app.models import (
     AutoDetectReport,
     BALL_BGR_DISPLAY,
@@ -52,8 +53,7 @@ class VisionPipeline:
 
         self._lock = threading.RLock()
         self.frame_lock = threading.RLock()
-        self.on_evidence = None
-        self.on_ready = None
+        self.session: Optional[GameSession] = None
         self._jpeg_cache = {}
         self._hud = "IDLE"
         self._frame_id = 0
@@ -69,7 +69,10 @@ class VisionPipeline:
         self.show_overlay: bool = True
         self.crop_to_table: bool = True
         self.paused: bool = False
+        self.camera_enabled: bool = True
         self._table_calibrated: bool = False
+        self._yolo_pocket_samples: Dict[str, List[Tuple[float, float, float]]] = {}
+        self._yolo_pockets_locked: bool = False
         self._last_frame_shape: Optional[Tuple[int, int]] = None
         self.latest_raw: Optional[np.ndarray] = None
         self.latest_warped: Optional[np.ndarray] = None
@@ -105,6 +108,137 @@ class VisionPipeline:
             except Exception:
                 pass
 
+    @staticmethod
+    def _blend_rect(
+        canvas: np.ndarray,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        color: Tuple[int, int, int],
+        alpha: float = 0.72,
+    ) -> None:
+        h, w = canvas.shape[:2]
+        x1, x2 = max(0, x1), min(w, x2)
+        y1, y2 = max(0, y1), min(h, y2)
+        if x2 <= x1 or y2 <= y1:
+            return
+        roi = canvas[y1:y2, x1:x2]
+        fill = np.empty_like(roi)
+        fill[:] = color
+        cv2.addWeighted(fill, alpha, roi, 1.0 - alpha, 0.0, roi)
+
+    def _draw_pill_label(
+        self,
+        canvas: np.ndarray,
+        text: str,
+        cx: int,
+        bottom_y: int,
+        accent_bgr: Tuple[int, int, int],
+        font_scale: float = 0.38,
+    ) -> None:
+        h, w = canvas.shape[:2]
+        (tw, th), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
+        pad_x, pad_y = 6, 3
+        pw = tw + pad_x * 2 + 4
+        ph = th + pad_y * 2
+        x1 = max(4, min(w - pw - 4, cx - pw // 2))
+        y2 = max(ph + 4, min(h - 4, bottom_y))
+        y1 = y2 - ph
+        x2 = x1 + pw
+        self._blend_rect(canvas, x1, y1, x2, y2, (12, 22, 18), alpha=0.74)
+        cv2.rectangle(canvas, (x1, y1), (x1 + 2, y2 - 1), accent_bgr, -1)
+        cv2.rectangle(canvas, (x1, y1), (x2 - 1, y2 - 1), (42, 68, 56), 1, cv2.LINE_AA)
+        cv2.putText(
+            canvas,
+            text,
+            (x1 + pad_x + 2, y2 - pad_y - 1),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            font_scale,
+            (242, 250, 246),
+            1,
+            cv2.LINE_AA,
+        )
+
+    def _draw_broadcast_balls(
+        self,
+        canvas: np.ndarray,
+        items: List[Tuple[int, int, int, DetectedBall]],
+        show_velocity: bool = False,
+        font_scale: float = 0.38,
+    ) -> None:
+        # Sort so unique colors render labels on top of dense red packs cleanly
+        drawn_labels: List[Tuple[int, int]] = []
+        prioritized = sorted(
+            items,
+            key=lambda it: (1 if it[3].color == "red" else 0, it[1]),
+        )
+        for cx, cy, r, b in prioritized:
+            bgr = BALL_BGR_DISPLAY.get(b.color, (255, 255, 255))
+            ring = (235, 238, 242) if b.color in ("black", "eight_8") else bgr
+            # Crisp dark contrast halo + anti-aliased colored broadcast ring
+            cv2.circle(canvas, (cx, cy), r + 3, (10, 16, 14), 3, cv2.LINE_AA)
+            if b.color.startswith("stripe_"):
+                cv2.circle(canvas, (cx, cy), r + 1, (248, 248, 248), 2, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), r + 4, ring, 2, cv2.LINE_AA)
+            else:
+                cv2.circle(canvas, (cx, cy), r + 3, ring, 2, cv2.LINE_AA)
+
+            if show_velocity and (abs(b.vx) > 1.2 or abs(b.vy) > 1.2):
+                ex = int(round(cx + b.vx * 3.5))
+                ey = int(round(cy + b.vy * 3.5))
+                cv2.arrowedLine(canvas, (cx, cy), (ex, ey), (95, 240, 255), 2, cv2.LINE_AA, tipLength=0.35)
+
+            short = b.label or BALL_LABELS_DE.get(b.color, b.color)
+            if cy - r - 20 < 42 and cx < 350:
+                ly = min(canvas.shape[0] - 6, cy + r + 22)
+            else:
+                ly = max(20, cy - r - 5)
+            # Avoid cluttered overlapping "Rot" pills inside tight Snooker clusters while
+            # ALWAYS showing labels for unique colors (White, Pink, Black, Blue, 8-Ball, etc.)!
+            is_crowded_red = b.color == "red" and any(
+                abs(cx - px) < 30 and abs(ly - py) < 16 for px, py in drawn_labels
+            )
+            if not is_crowded_red:
+                self._draw_pill_label(canvas, short, cx, ly, ring, font_scale=font_scale)
+                drawn_labels.append((cx, ly))
+
+    def _draw_broadcast_hud(
+        self, canvas: np.ndarray, balls: List[DetectedBall], state: str
+    ) -> np.ndarray:
+        state_map = {
+            "IDLE": ("BEREIT", (105, 228, 152)),
+            "SHOT_IN_PROGRESS": ("STOSS LAEUFT", (78, 206, 255)),
+            "SETTLING": ("AUSROLLEN", (108, 190, 255)),
+            "PAUSIERT (HAND)": ("PAUSIERT", (95, 178, 250)),
+        }
+        st_lbl, sc = state_map.get(state, (state, (205, 220, 212)))
+        gm_lbl = GAME_MODE_LABELS_DE.get(self.tracker.game_mode, self.tracker.game_mode).upper()
+        fps_txt = f"{self.fps_measured:.0f} FPS" if self.fps_measured > 0 else "LIVE"
+        hud_txt = f"{gm_lbl}  |  {len(balls)} KUGELN  |  {st_lbl}  |  {fps_txt}"
+        h, w = canvas.shape[:2]
+        if w > 180 and h > 44:
+            font_scale = 0.45 if w >= 850 else 0.37
+            (tw, th), _ = cv2.getTextSize(hud_txt, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
+            box_w = min(w - 20, tw + 34)
+            box_h = 30 if w >= 850 else 25
+            x1, y1 = 10, 8
+            x2, y2 = x1 + box_w, y1 + box_h
+            self._blend_rect(canvas, x1, y1, x2, y2, (8, 18, 14), alpha=0.78)
+            cv2.rectangle(canvas, (x1, y1), (x2, y2), (52, 86, 70), 1, cv2.LINE_AA)
+            cv2.circle(canvas, (x1 + 12, y1 + box_h // 2), 4, sc, -1, cv2.LINE_AA)
+            cv2.putText(
+                canvas,
+                hud_txt,
+                (x1 + 24, y1 + (box_h + th) // 2 - 1),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                font_scale,
+                (236, 248, 242),
+                1,
+                cv2.LINE_AA,
+            )
+        return canvas
+
     def _draw_warped_debug(
         self,
         warped: np.ndarray,
@@ -114,118 +248,29 @@ class VisionPipeline:
     ) -> np.ndarray:
         canvas = warped.copy()
         cfg = self.calibrator.config
-
-        # Draw 6 pocket zones
         missing_set = set(health.missing_pockets)
+
+        # Subtle translucent pocket guides (never visually cover lip-hanging balls!)
+        guide = canvas.copy()
         for p in cfg.pockets:
             px, py = int(round(p.x)), int(round(p.y))
             is_missing = p.label in missing_set
-            color = (70, 70, 245) if is_missing else (110, 235, 145)
-            cv2.circle(canvas, (px, py), int(round(p.radius)), color, 2, cv2.LINE_AA)
-            label_y = py + 52 if py < 120 else py - 42
-            label_x = max(12, min(cfg.warped_width - 125, px - 42))
-            cv2.putText(
-                canvas,
-                p.label,
-                (label_x, label_y),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.45,
-                color,
-                1,
-                cv2.LINE_AA,
-            )
+            color = (75, 85, 250) if is_missing else (115, 232, 158)
+            cv2.circle(guide, (px, py), int(round(p.radius)), color, 1 if not is_missing else 2, cv2.LINE_AA)
+            cv2.drawMarker(guide, (px, py), color, cv2.MARKER_CROSS, 6, 1, cv2.LINE_AA)
+        cv2.addWeighted(guide, 0.52, canvas, 0.48, 0.0, canvas)
 
-        # Draw detected balls & tracks
-        for b in balls:
-            cx, cy = int(round(b.x)), int(round(b.y))
-            r = max(10, int(round(b.radius)))
-            bgr = BALL_BGR_DISPLAY.get(b.color, (255, 255, 255))
-            ring = (240, 240, 240) if b.color == "black" else bgr
-            cv2.circle(canvas, (cx, cy), r + 3, ring, 2, cv2.LINE_AA)
-
-            # Velocity arrow if moving
-            if abs(b.vx) > 1.2 or abs(b.vy) > 1.2:
-                ex = int(round(cx + b.vx * 3.5))
-                ey = int(round(cy + b.vy * 3.5))
-                cv2.arrowedLine(canvas, (cx, cy), (ex, ey), (80, 245, 255), 2, tipLength=0.35)
-
-            short = b.label or BALL_LABELS_DE.get(b.color, b.color)
-            if b.color.startswith("stripe_"):
-                cv2.circle(canvas, (cx, cy), r + 1, (245, 245, 245), 2, cv2.LINE_AA)
-                cv2.circle(canvas, (cx, cy), r + 4, ring, 2, cv2.LINE_AA)
-            cv2.putText(
-                canvas,
-                short,
-                (cx - 22, max(16, cy - r - 6)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.42,
-                (10, 15, 12),
-                3,
-                cv2.LINE_AA,
-            )
-            cv2.putText(
-                canvas,
-                short,
-                (cx - 22, max(16, cy - r - 6)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.42,
-                (245, 252, 248),
-                1,
-                cv2.LINE_AA,
-            )
-
-        # Compact HUD strip at top
-        state_colors = {
-            "IDLE": (90, 215, 130),
-            "SHOT_IN_PROGRESS": (60, 200, 250),
-            "SETTLING": (90, 175, 250),
-        }
-        sc = state_colors.get(state, (200, 200, 200))
-        cv2.rectangle(canvas, (10, 8), (340, 36), (12, 24, 18), -1)
-        cv2.rectangle(canvas, (10, 8), (340, 36), sc, 1)
-        cv2.putText(
-            canvas,
-            f"STATUS: {state} | KUGELN: {len(balls)}",
-            (20, 27),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.52,
-            sc,
-            1,
-            cv2.LINE_AA,
-        )
-        return canvas
+        ball_items = [
+            (int(round(b.x)), int(round(b.y)), max(10, int(round(b.radius))), b)
+            for b in balls
+        ]
+        self._draw_broadcast_balls(canvas, ball_items, show_velocity=True, font_scale=0.38)
+        return self._draw_broadcast_hud(canvas, balls, state)
 
     def _draw_raw_hud(
         self, canvas: np.ndarray, balls: List[DetectedBall], state: str
     ) -> np.ndarray:
-        d_info = self.detector.status_info()
-        state_colors = {
-            "IDLE": (90, 215, 130),
-            "SHOT_IN_PROGRESS": (60, 200, 250),
-            "SETTLING": (90, 175, 250),
-        }
-        sc = state_colors.get(state, (200, 200, 200))
-        gm_lbl = GAME_MODE_LABELS_DE.get(self.tracker.game_mode, self.tracker.game_mode).upper()
-        hud_txt = f"{gm_lbl} | {d_info['backend'].upper()} ({d_info['detect_ms']}ms) | {state} | KUGELN: {len(balls)}"
-        h, w = canvas.shape[:2]
-        if w > 160 and h > 48:
-            font_scale = 0.48 if w >= 850 else 0.40
-            (tw, _), _ = cv2.getTextSize(hud_txt, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
-            box_w = min(w - 16, tw + 18)
-            box_h = 28 if w >= 850 else 24
-            cv2.rectangle(canvas, (8, 6), (8 + box_w, 6 + box_h), (10, 22, 16), -1)
-            cv2.rectangle(canvas, (8, 6), (8 + box_w, 6 + box_h), sc, 1)
-            cv2.putText(
-                canvas,
-                hud_txt,
-                (15, 6 + box_h - 8),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                font_scale,
-                sc,
-                1,
-                cv2.LINE_AA,
-            )
-        return canvas
+        return self._draw_broadcast_hud(canvas, balls, state)
 
     def _compute_table_crop_box(self, raw_shape: Tuple[int, int]) -> Optional[Tuple[int, int, int, int]]:
         """Computes a clean bounding box around the 4 calibrated table corners (+8% rail margin)."""
@@ -260,8 +305,8 @@ class VisionPipeline:
         state: str,
     ) -> np.ndarray:
         """
-        Renders the cleanly cropped table view, automatically rotating portrait phone
-        captures 90° CCW into horizontal landscape BEFORE drawing upright text & HUD
+        Renders the cleanly cropped TV-Broadcast table view, rotating portrait phone
+        captures 90° CCW into horizontal landscape BEFORE drawing upright pills & HUD
         so the ENTIRE billiard table + all 6 pockets fill 16:9 TV & scoreboard boxes!
         """
         x1, y1, x2, y2 = crop_box
@@ -270,81 +315,42 @@ class VisionPipeline:
         rot = bool(cfg.rotate_portrait)
         ch, cw = cropped.shape[:2]
 
-        if rot:
-            canvas = cv2.rotate(cropped, cv2.ROTATE_90_COUNTERCLOCKWISE)
-        else:
-            canvas = cropped
+        canvas = cv2.rotate(cropped, cv2.ROTATE_90_COUNTERCLOCKWISE) if rot else cropped
 
         def map_pt(rx: float, ry: float) -> Tuple[int, int]:
             lx = rx - x1
             ly = ry - y1
             if rot:
-                # 90° CCW: (x, y) in (cw, ch) -> (y, cw - 1 - x) in (ch, cw)
                 return int(round(ly)), int(round(cw - 1 - lx))
             return int(round(lx)), int(round(ly))
 
         if not self.show_overlay:
             return canvas
 
+        # Subtle translucent broadcast rail border & pocket rings
+        guide = canvas.copy()
         pts = np.array([list(map_pt(c.x, c.y)) for c in cfg.corners], dtype=np.int32)
         if len(pts) == 4:
-            cv2.polylines(canvas, [pts], True, (80, 235, 140), 2, cv2.LINE_AA)
-            for pt, lbl in zip(pts, ["1", "2", "3", "4"]):
-                cv2.circle(canvas, tuple(pt), 6, (15, 32, 24), -1, cv2.LINE_AA)
-                cv2.circle(canvas, tuple(pt), 6, (90, 245, 150), 2, cv2.LINE_AA)
-                cv2.putText(
-                    canvas,
-                    lbl,
-                    (int(pt[0]) + 8, int(pt[1]) + 4),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.45,
-                    (220, 245, 230),
-                    1,
-                    cv2.LINE_AA,
-                )
+            cv2.polylines(guide, [pts], True, (110, 225, 155), 1, cv2.LINE_AA)
+            for pt in pts:
+                cv2.circle(guide, tuple(pt), 4, (110, 235, 160), -1, cv2.LINE_AA)
 
         missing_set = set(health.missing_pockets)
         for p in cfg.pockets:
             rx, ry = self.calibrator.warped_to_raw(p.x, p.y)
             ix, iy = map_pt(rx, ry)
             is_missing = p.label in missing_set
-            pcolor = (70, 70, 245) if is_missing else (110, 235, 145)
-            pr = max(12, int(round(self.calibrator.expected_raw_ball_radius(rx, ry) * 1.8)))
-            cv2.circle(canvas, (ix, iy), pr, pcolor, 2, cv2.LINE_AA)
+            pcolor = (75, 85, 250) if is_missing else (115, 232, 158)
+            pr = max(11, int(round(self.calibrator.expected_raw_ball_radius(rx, ry) * (p.radius / 14.5))))
+            cv2.circle(guide, (ix, iy), pr, pcolor, 1 if not is_missing else 2, cv2.LINE_AA)
+        cv2.addWeighted(guide, 0.46, canvas, 0.54, 0.0, canvas)
 
-        for b in balls:
-            cx, cy = map_pt(b.raw_x, b.raw_y)
-            r = max(7, int(round(b.raw_radius)))
-            bgr = BALL_BGR_DISPLAY.get(b.color, (255, 255, 255))
-            ring = (240, 240, 240) if b.color in ("black", "eight_8") else bgr
-            if b.color.startswith("stripe_"):
-                cv2.circle(canvas, (cx, cy), r + 1, (245, 245, 245), 2, cv2.LINE_AA)
-                cv2.circle(canvas, (cx, cy), r + 4, ring, 2, cv2.LINE_AA)
-            else:
-                cv2.circle(canvas, (cx, cy), r + 3, ring, 2, cv2.LINE_AA)
-            short = b.label or BALL_LABELS_DE.get(b.color, b.color)
-            cv2.putText(
-                canvas,
-                short,
-                (cx - 20, max(16, cy - r - 6)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.42,
-                (10, 15, 12),
-                3,
-                cv2.LINE_AA,
-            )
-            cv2.putText(
-                canvas,
-                short,
-                (cx - 20, max(16, cy - r - 6)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.42,
-                (245, 252, 248),
-                1,
-                cv2.LINE_AA,
-            )
-
-        return self._draw_raw_hud(canvas, balls, state)
+        ball_items = [
+            (*map_pt(b.raw_x, b.raw_y), max(7, int(round(b.raw_radius))), b)
+            for b in balls
+        ]
+        self._draw_broadcast_balls(canvas, ball_items, show_velocity=False, font_scale=0.38)
+        return self._draw_broadcast_hud(canvas, balls, state)
 
     def _draw_raw_debug(
         self,
@@ -356,93 +362,75 @@ class VisionPipeline:
     ) -> np.ndarray:
         canvas = raw.copy()
         cfg = self.calibrator.config
+        guide = canvas.copy()
         pts = np.array(
             [[int(round(c.x)), int(round(c.y))] for c in cfg.corners],
             dtype=np.int32,
         )
         if len(pts) == 4:
-            cv2.polylines(canvas, [pts], True, (80, 235, 140), 2, cv2.LINE_AA)
-            labels = ["1", "2", "3", "4"]
-            for pt, lbl in zip(pts, labels):
-                cv2.circle(canvas, tuple(pt), 7, (15, 32, 24), -1, cv2.LINE_AA)
-                cv2.circle(canvas, tuple(pt), 7, (90, 245, 150), 2, cv2.LINE_AA)
-                cv2.putText(
-                    canvas,
-                    lbl,
-                    (int(pt[0]) + 10, int(pt[1]) + 4),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.48,
-                    (220, 245, 230),
-                    1,
-                    cv2.LINE_AA,
-                )
+            cv2.polylines(guide, [pts], True, (110, 225, 155), 1, cv2.LINE_AA)
+            for pt in pts:
+                cv2.circle(guide, tuple(pt), 5, (110, 235, 160), -1, cv2.LINE_AA)
 
-        # Project 6 calibrated pockets directly onto the sharp raw camera frame
         missing_set = set(health.missing_pockets)
         for p in cfg.pockets:
             rx, ry = self.calibrator.warped_to_raw(p.x, p.y)
             ix, iy = int(round(rx)), int(round(ry))
             is_missing = p.label in missing_set
-            pcolor = (70, 70, 245) if is_missing else (110, 235, 145)
-            pr = max(14, int(round(self.calibrator.expected_raw_ball_radius(rx, ry) * 1.8)))
-            cv2.circle(canvas, (ix, iy), pr, pcolor, 2, cv2.LINE_AA)
+            pcolor = (75, 85, 250) if is_missing else (115, 232, 158)
+            pr = max(12, int(round(self.calibrator.expected_raw_ball_radius(rx, ry) * (p.radius / 14.5))))
+            cv2.circle(guide, (ix, iy), pr, pcolor, 1 if not is_missing else 2, cv2.LINE_AA)
+        cv2.addWeighted(guide, 0.46, canvas, 0.54, 0.0, canvas)
 
-        # Draw crisp unwarped ball detections & labels directly on raw camera feed
-        for b in balls:
-            cx, cy = int(round(b.raw_x)), int(round(b.raw_y))
-            r = max(7, int(round(b.raw_radius)))
-            bgr = BALL_BGR_DISPLAY.get(b.color, (255, 255, 255))
-            ring = (240, 240, 240) if b.color in ("black", "eight_8") else bgr
-            if b.color.startswith("stripe_"):
-                # Double ring (white inner + colored outer) visually distinguishes Halbe (stripes) from Volle (solids)!
-                cv2.circle(canvas, (cx, cy), r + 1, (245, 245, 245), 2, cv2.LINE_AA)
-                cv2.circle(canvas, (cx, cy), r + 4, ring, 2, cv2.LINE_AA)
-            else:
-                cv2.circle(canvas, (cx, cy), r + 3, ring, 2, cv2.LINE_AA)
-            short = b.label or BALL_LABELS_DE.get(b.color, b.color)
-            cv2.putText(
-                canvas,
-                short,
-                (cx - 22, max(16, cy - r - 7)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.45,
-                (10, 15, 12),
-                3,
-                cv2.LINE_AA,
-            )
-            cv2.putText(
-                canvas,
-                short,
-                (cx - 22, max(16, cy - r - 7)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.45,
-                (245, 252, 248),
-                1,
-                cv2.LINE_AA,
-            )
+        ball_items = [
+            (int(round(b.raw_x)), int(round(b.raw_y)), max(7, int(round(b.raw_radius))), b)
+            for b in balls
+        ]
+        self._draw_broadcast_balls(canvas, ball_items, show_velocity=False, font_scale=0.40)
 
         if include_hud:
-            self._draw_raw_hud(canvas, balls, state)
+            self._draw_broadcast_hud(canvas, balls, state)
         return canvas
+
+    @property
+    def locked_mode(self) -> Optional[GameMode]:
+        # A camera reconnect or a file loop may reset the temporary tracker.
+        # The saved rack outlives that tracker and owns the mode until New Game.
+        rack = self.session.rack if self.session else None
+        if rack:
+            return rack["mode"]
+        return self.tracker.game_mode if self.tracker.assigner.locked else None
+
+    @property
+    def can_detect_mode(self) -> bool:
+        return self.game_mode_selection == "auto" and self.locked_mode is None
 
     def set_game_mode(self, selection: GameModeSelection) -> GameModeReport:
         with self.frame_lock, self._lock:
-            if self.tracker.assigner.locked:
+            locked = self.locked_mode
+            if locked is not None and selection != locked:
+                return self.game_mode_report
+            if selection == self.game_mode_selection == self.tracker.game_mode:
                 return self.game_mode_report
             self.game_mode_selection = selection
             if selection == "auto":
                 self._needs_game_mode_detect = True
+                self._stable_rack = 0
                 frame = self.source.read_frame()
+                warped = self.calibrator.warp(frame)
                 _, apps = self.detector.detect_raw_with_appearances(
-                    frame, self.calibrator, game_mode=self.tracker.game_mode, source_mode=self.source.mode
+                    frame, self.calibrator, game_mode=self.tracker.game_mode,
+                    source_mode=self.source.mode, warped_frame=warped,
                 )
                 rep = auto_detect_game_mode(apps, self.calibrator.config)
                 self.game_mode_report = rep
-                self.tracker.set_game_mode(rep.active)
-                self._needs_game_mode_detect = False
+                if rep.auto_detected and self.tracker.game_mode != rep.active:
+                    self.tracker.set_game_mode(rep.active)
+                self._needs_game_mode_detect = not rep.auto_detected
             else:
                 self._needs_game_mode_detect = False
-                self.tracker.set_game_mode(selection)
+                if self.tracker.game_mode != selection:
+                    self.tracker.set_game_mode(selection)
                 self.game_mode_report = GameModeReport(
                     selected=selection,
                     active=selection,
@@ -471,14 +459,17 @@ class VisionPipeline:
         if self.source.mode == "stream":
             self.calibrator.config.source_shape = list(frame.shape[:2])
             self.calibrator.save()
+        self.reset_yolo_pocket_calibration()
         with self._lock:
             self.latest_raw = frame
             self._last_frame_shape = frame.shape[:2]
             self.latest_auto_report = report
             self._table_calibrated = bool(report.success)
-            if self.game_mode_selection == "auto" and not self.tracker.assigner.locked:
+            if self.can_detect_mode:
+                warped = self.calibrator.warp(frame)
                 _, apps = self.detector.detect_raw_with_appearances(
-                    frame, self.calibrator, game_mode=self.tracker.game_mode, source_mode=self.source.mode
+                    frame, self.calibrator, game_mode=self.tracker.game_mode,
+                    source_mode=self.source.mode, warped_frame=warped,
                 )
                 gm_rep = auto_detect_game_mode(apps, self.calibrator.config)
                 self.game_mode_report = gm_rep
@@ -522,12 +513,14 @@ class VisionPipeline:
             if self.latest_raw is not None:
                 warped = self.calibrator.warp(self.latest_raw)
                 self.calibrator._update_baize_lab(warped)
+                self.calibrator.refine_pockets_from_warped(warped)
                 self._last_frame_shape = self.latest_raw.shape[:2]
             if self.source.mode == "stream":
                 self.calibrator.config.source_shape = list(self._last_frame_shape or [])
                 self.calibrator.save()
+            self.reset_yolo_pocket_calibration()
             self._table_calibrated = True
-            if self.game_mode_selection == "auto" and not self.tracker.assigner.locked:
+            if self.can_detect_mode:
                 self._needs_game_mode_detect = True
             self.tracker.reset_baseline()
             return self.calibrator.config
@@ -561,6 +554,49 @@ class VisionPipeline:
             self.calibrator.sample_color_at(img, x, y, target)
             return self.calibrator.config
 
+    def start_auto_game_detection(self, reason: str = "Neues Spiel – erkenne Spielmodus …") -> None:
+        """Unlocks mode selection back to Auto-Detect and immediately classifies the current frame if visible."""
+        with self.frame_lock, self._lock:
+            self.game_mode_selection = "auto"
+            self._needs_game_mode_detect = True
+            self._stable_rack = 0
+            self._previous_counts = None
+            self.tracker.reset_baseline(reset_inventory=True)
+            rep = GameModeReport(
+                selected="auto",
+                active=self.tracker.game_mode,
+                auto_detected=False,
+                confidence=0.0,
+                reason="Kein Spiel erkannt – Kugeln aufbauen oder Modus wählen",
+            )
+            if (
+                self.latest_raw is not None
+                and self.latest_warped is not None
+                and not self.latest_health.obstructed
+                and not self.latest_health.hand_detected
+            ):
+                _, apps = self.detector.detect_raw_with_appearances(
+                    self.latest_raw,
+                    self.calibrator,
+                    game_mode=self.tracker.game_mode,
+                    source_mode="replay" if self.live_replay else self.source.mode,
+                    warped_frame=self.latest_warped,
+                    obstructed=False,
+                )
+                rep = auto_detect_game_mode(apps, self.calibrator.config)
+                if rep.auto_detected:
+                    if rep.active != self.tracker.game_mode:
+                        self.tracker.set_game_mode(rep.active)
+                    self._needs_game_mode_detect = False
+            self.game_mode_report = rep
+        self._emit_event(
+            VisionEvent(
+                type="game_mode" if rep.auto_detected else "baseline_reset",
+                game_mode=rep.active,
+                message=rep.reason if rep.auto_detected else reason,
+            )
+        )
+
     def reset_baseline(
         self, reason: str = "Tisch-Zustand neu eingelesen", reset_inventory: bool = False
     ) -> None:
@@ -574,6 +610,102 @@ class VisionPipeline:
                 message=reason,
             )
         )
+
+    def reset_yolo_pocket_calibration(self) -> None:
+        with self._lock:
+            self._yolo_pocket_samples = {}
+            self._yolo_pockets_locked = False
+
+    def _maybe_calibrate_pockets_from_yolo(self) -> None:
+        """
+        Accumulates calm 6/6 pocket predictions from Maxim's 2-class Custom YOLO over ~10 frames,
+        computes the rock-steady median (x, y, radius) per pocket, locks them (0px jitter during play),
+        and persists them to calibration.json!
+        """
+        custom_det = self.detector.custom_yolo_snooker
+        if self._yolo_pockets_locked or not custom_det.has_pocket_class:
+            return
+        raw_pockets = list(custom_det.latest_yolo_pockets)
+        if len(raw_pockets) < 6:
+            return
+        cfg = self.calibrator.config
+        w, h, m = float(cfg.warped_width), float(cfg.warped_height), float(cfg.margin)
+        anchors = {
+            "top_left": (m, m),
+            "top_middle": (w / 2.0, m - 4.0),
+            "top_right": (w - m, m),
+            "bottom_left": (m, h - m),
+            "bottom_middle": (w / 2.0, h - m + 4.0),
+            "bottom_right": (w - m, h - m),
+        }
+        matched: Dict[str, Tuple[float, float, float]] = {}
+        used: set[int] = set()
+        for pid, (ax, ay) in anchors.items():
+            cands = [
+                (i, p)
+                for i, p in enumerate(raw_pockets)
+                if i not in used and float(np.hypot(p[0] - ax, p[1] - ay)) <= 95.0
+            ]
+            if not cands:
+                return
+            best_i, (wx, wy, pr, _) = max(cands, key=lambda pair: pair[1][3])
+            used.add(best_i)
+            matched[pid] = (wx, wy, pr)
+
+        for pid, val in matched.items():
+            self._yolo_pocket_samples.setdefault(pid, []).append(val)
+
+        if all(len(self._yolo_pocket_samples.get(pid, [])) >= 10 for pid in anchors):
+            for p in cfg.pockets:
+                pts = self._yolo_pocket_samples.get(p.id)
+                if not pts:
+                    continue
+                arr = np.array(pts, dtype=np.float32)
+                p.x = round(float(np.median(arr[:, 0])), 1)
+                p.y = round(float(np.median(arr[:, 1])), 1)
+                p.radius = round(float(np.clip(np.median(arr[:, 2]), 16.0, 28.0)), 1)
+            self._yolo_pockets_locked = True
+            self._yolo_pocket_samples.clear()
+            if self.source.mode == "stream":
+                self.calibrator.save()
+            self._emit_event(
+                VisionEvent(
+                    type="status",
+                    game_mode=self.tracker.game_mode,
+                    message="✓ Alle 6 Löcher automatisch per Custom-YOLO kalibriert",
+                )
+            )
+
+    def set_camera_enabled(self, enabled: bool) -> bool:
+        with self.frame_lock, self._lock:
+            was_enabled = self.camera_enabled
+            self.camera_enabled = bool(enabled)
+            if not self.camera_enabled:
+                if self.tracker.state != "IDLE":
+                    self._emit_event(VisionEvent(type="shot_cancelled", message="Manueller Modus aktiviert"))
+                self.tracker.reset_baseline()
+                self._stable_rack = 0
+                self._previous_counts = None
+                self._invalid_view = False
+                self._stale = False
+                self.paused = False
+                self.latest_health = TableHealth(
+                    level="ok",
+                    obstructed=False,
+                    message="Manueller Modus (ohne Kamera)",
+                )
+            elif not was_enabled:
+                self.tracker.reset_baseline()
+                self._stable_rack = 0
+                self._previous_counts = None
+                self._stale = False
+                self.latest_health = TableHealth(
+                    level="ok",
+                    obstructed=False,
+                    message="Kamera aktiviert – pruefe Tisch …",
+                )
+        self._publish_health(self.latest_health)
+        return self.camera_enabled
 
     def set_paused(self, paused: bool) -> bool:
         with self._lock:
@@ -647,16 +779,32 @@ class VisionPipeline:
                 raw, self.calibrator, game_mode=mode,
                 source_mode="replay" if self.live_replay else self.source.mode,
                 warped_frame=warped, hand_mask=hand_mask, obstructed=False, lab_frame=lab)
-        if (self._needs_game_mode_detect and not self.tracker.assigner.locked
-                and self.game_mode_selection == "auto" and not health.hand_detected and len(apps) >= 3):
+            if live and not hand_detected and not self._yolo_pockets_locked:
+                self._maybe_calibrate_pockets_from_yolo()
+        if (
+            self.can_detect_mode
+            and not health.obstructed
+            and not health.hand_detected
+            and (self._needs_game_mode_detect or self._frame_id % 8 == 0)
+        ):
+            prev_detected = bool(self.game_mode_report.auto_detected)
+            prev_reason = self.game_mode_report.reason
             rep = auto_detect_game_mode(apps, self.calibrator.config)
+            self.game_mode_report = rep
             if rep.auto_detected:
-                self.game_mode_report = rep
                 self._needs_game_mode_detect = False
-                if rep.active != mode:
+                mode_changed = rep.active != mode
+                if mode_changed:
                     self.tracker.set_game_mode(rep.active)
+                    self._stable_rack = 0
+                    self._previous_counts = None
                     detections = []
-                self._emit_event(VisionEvent(type="game_mode", game_mode=rep.active, message=rep.reason))
+                if mode_changed or not prev_detected:
+                    self._emit_event(VisionEvent(type="game_mode", game_mode=rep.active, message=rep.reason))
+            else:
+                self._needs_game_mode_detect = True
+                if prev_detected or prev_reason != rep.reason:
+                    self._emit_event(VisionEvent(type="status", game_mode=mode, message=rep.reason))
 
         if self.paused:
             tracked = detections
@@ -675,10 +823,11 @@ class VisionPipeline:
                                                          if not t.missed_frames))
         self._stable_rack = self._stable_rack + 1 if clean and counts == self._previous_counts else 0
         self._previous_counts = counts
-        if self.on_ready and self._stable_rack >= 8 and not self.tracker.assigner.locked:
-            self.on_ready(counts)
-        if self.on_evidence and events:
-            events = self.on_evidence(events)
+        if self.session:
+            if self._stable_rack >= 8 and self.locked_mode is None:
+                self.session.auto_lock(counts)
+            if events:
+                events = self.session.observe(events)
         with self._lock:
             self._frame_id += 1
             self.latest_raw, self.latest_warped = raw, warped
@@ -726,6 +875,10 @@ class VisionPipeline:
         fps_start = time.perf_counter()
 
         while not self._stop_event.is_set():
+            if not self.camera_enabled:
+                self.fps_measured = 0.0
+                self._stop_event.wait(0.20)
+                continue
             t0 = time.perf_counter()
             try:
                 if self.source.fresh_frame():
@@ -811,7 +964,7 @@ class VisionPipeline:
                 "fps": self.fps_measured,
                 "detector": self.detector.status_info(),
                 "game_mode": self.game_mode_report.model_dump(),
-                "rack_locked": self.tracker.assigner.locked,
+                "rack_locked": self.locked_mode is not None,
                 "remaining": self.tracker.assigner.remaining.copy(),
                 "ready_frames": self._stable_rack,
                 "pending": sorted(self.tracker._pending_respots),
@@ -819,6 +972,7 @@ class VisionPipeline:
                 "show_overlay": self.show_overlay,
                 "crop_to_table": self.crop_to_table,
                 "paused": self.paused,
+                "camera_enabled": self.camera_enabled,
                 "table_calibrated": self._table_calibrated,
                 "ball_count": len(self.latest_balls),
                 "ball_counts": ball_counts,

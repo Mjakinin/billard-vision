@@ -117,6 +117,7 @@ class MatchStateStore:
             "nextTurnOrder": 1,
             "activePlayerId": None,
             "foulMode": "easy",
+            "cameraEnabled": True,
             "snookerState": None,
             "pool8State": None,
         }
@@ -153,6 +154,7 @@ class MatchStateStore:
             "nextTurnOrder",
             "activePlayerId",
             "foulMode",
+            "cameraEnabled",
             "snookerState",
             "pool8State",
         )
@@ -164,19 +166,117 @@ class MatchStateStore:
 
 
 ws_manager = ConnectionManager()
+viewer_ws_manager = ConnectionManager()
 match_store = MatchStateStore(DATA_DIR / "match_state.json")
 pipeline = VisionPipeline(storage_path=DATA_DIR / "calibration.json", target_fps=24.0)
 
+_match_live: bool = False
+_offline_grace_task: Optional[asyncio.Task] = None
+
+
+def is_match_live() -> bool:
+    return bool(_match_live or len(ws_manager.clients) > 0)
+
+
+async def _send_live_snapshot_to_viewers() -> None:
+    if not viewer_ws_manager.clients:
+        return
+    with pipeline.frame_lock:
+        mode = pipeline.locked_mode or pipeline.tracker.game_mode
+        snap = match_message(initial=True, read_only=True)
+        snap["state"] = {**snap["state"], "gameMode": mode}
+    if pipeline.camera_enabled:
+        health_evt = VisionEvent(
+            type="health",
+            health=pipeline.latest_health,
+            message=pipeline.latest_health.message,
+        )
+        await viewer_ws_manager.broadcast(health_evt)
+    await viewer_ws_manager.broadcast_json(snap)
+    gm_evt = VisionEvent(
+        type="game_mode",
+        game_mode=mode,
+        message=pipeline.game_mode_report.reason,
+    )
+    await viewer_ws_manager.broadcast(gm_evt)
+
+
+async def _on_admin_connected() -> None:
+    global _match_live, _offline_grace_task
+    if _offline_grace_task is not None and not _offline_grace_task.done():
+        _offline_grace_task.cancel()
+        _offline_grace_task = None
+    was_live = _match_live
+    _match_live = True
+    if not was_live:
+        await _send_live_snapshot_to_viewers()
+
+
+async def _delayed_match_offline() -> None:
+    global _match_live
+    grace = float(os.environ.get("ADMIN_OFFLINE_GRACE_SEC", "6.0"))
+    try:
+        if grace > 0:
+            await asyncio.sleep(grace)
+    except asyncio.CancelledError:
+        return
+    if len(ws_manager.clients) == 0:
+        _match_live = False
+        await viewer_ws_manager.broadcast_json(
+            {
+                "type": "live_status",
+                "match_live": False,
+                "camera_enabled": False,
+                "viewer_count": len(viewer_ws_manager.clients),
+            }
+        )
+
+
+async def _on_admin_disconnected() -> None:
+    global _offline_grace_task
+    if len(ws_manager.clients) > 0:
+        return
+    if _offline_grace_task is not None and not _offline_grace_task.done():
+        _offline_grace_task.cancel()
+    _offline_grace_task = asyncio.create_task(_delayed_match_offline())
+
 
 def match_message(**extra):
-    return dict(type="match_state", version=match_store.version, state=match_store.state,
-                server_rules=True, **extra)
+    return dict(
+        type="match_state",
+        version=match_store.version,
+        state=match_store.state,
+        server_rules=True,
+        review=session.review if "session" in globals() else "",
+        game_mode_report=pipeline.game_mode_report.model_dump(),
+        camera_enabled=pipeline.camera_enabled,
+        match_live=is_match_live(),
+        viewer_count=len(viewer_ws_manager.clients),
+        **extra,
+    )
+
+
+async def broadcast_event_all(event: VisionEvent) -> None:
+    await ws_manager.broadcast(event)
+    if not is_match_live():
+        return
+    if not pipeline.camera_enabled and event.type in ("health", "shot_started", "shot_ended", "shot_cancelled", "ball_potted"):
+        return
+    await viewer_ws_manager.broadcast(event)
+
+
+async def broadcast_json_all(data: dict, exclude: Optional[WebSocket] = None) -> None:
+    await ws_manager.broadcast_json(data, exclude=exclude)
+    if not is_match_live() and data.get("type") == "match_state":
+        return
+    viewer_data = {**data, "read_only": True} if data.get("type") == "match_state" else data
+    await viewer_ws_manager.broadcast_json(viewer_data)
 
 
 def notify_match():
     loop = pipeline._event_loop
     if loop and not loop.is_closed():
-        asyncio.run_coroutine_threadsafe(ws_manager.broadcast_json(match_message()), loop)
+        asyncio.run_coroutine_threadsafe(broadcast_json_all(match_message()), loop)
 
 
 session = GameSession(pipeline, match_store, notify_match)
@@ -185,6 +285,7 @@ session = GameSession(pipeline, match_store, notify_match)
 def connect_camera(url):
     pipeline.source.use_stream(url)
     pipeline.live_replay = False
+    pipeline.reset_yolo_pocket_calibration()
     pipeline.tracker.reset_baseline(reset_inventory=True)
     pipeline._stable_rack = 0
     pipeline._last_frame_shape = None
@@ -201,7 +302,7 @@ def connect_camera(url):
     if session.rack:
         session.restore(reset=True)
     else:
-        pipeline.set_game_mode(match_store.state.get("gameMode", "snooker"))
+        pipeline.start_auto_game_detection("Kamera verbunden – erkenne Spielmodus …")
 
 
 def _auto_connect_saved_camera() -> None:
@@ -216,10 +317,16 @@ def _auto_connect_saved_camera() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    global _match_live, _offline_grace_task
     loop = asyncio.get_running_loop()
+    _match_live = False
+    _offline_grace_task = None
+    saved_cam = bool(match_store.state.get("cameraEnabled", True))
+    pipeline.camera_enabled = saved_cam
+    session.restore(reset=True)
     pipeline.start()
-    pipeline.set_event_broadcaster(loop, ws_manager.broadcast)
-    if os.environ.get("VISION_AUTOCONNECT", "1") == "1" and "PYTEST_CURRENT_TEST" not in os.environ:
+    pipeline.set_event_broadcaster(loop, broadcast_event_all)
+    if saved_cam and os.environ.get("VISION_AUTOCONNECT", "1") == "1" and "PYTEST_CURRENT_TEST" not in os.environ:
         threading.Thread(
             target=_auto_connect_saved_camera,
             daemon=True,
@@ -531,6 +638,7 @@ async def yolo_label_items():
     return {
         "items": items,
         "custom_yolo_active": pipeline.detector.custom_yolo_snooker.available,
+        "custom_yolo_has_pockets": getattr(pipeline.detector.custom_yolo_snooker, "has_pocket_class", False),
         "train_status": _read_yolo_train_status(),
     }
 
@@ -562,6 +670,15 @@ async def yolo_label_capture():
                 "x": round(float(b.x), 1),
                 "y": round(float(b.y), 1),
                 "r": round(float(b.radius or 14.5), 1),
+            }
+        )
+    for p in pipeline.calibrator.config.pockets:
+        proposed.append(
+            {
+                "cls": "pocket",
+                "x": round(float(p.x), 1),
+                "y": round(float(p.y), 1),
+                "r": round(float(p.radius or 21.0), 1),
             }
         )
 
@@ -599,6 +716,128 @@ async def yolo_label_save(req: YoloSaveRequest):
     return {"ok": True}
 
 
+class YoloApplyPocketsRequest(BaseModel):
+    id: str
+    pockets: List[YoloBoxItem]
+    window_ms: int = 300_000
+
+
+@app.post("/api/yolo-label/apply-pockets-session")
+async def yolo_label_apply_pockets_session(req: YoloApplyPocketsRequest):
+    pockets_clean = [
+        {"cls": "pocket", "x": round(float(b.x), 1), "y": round(float(b.y), 1), "r": round(float(b.r), 1)}
+        for b in req.pockets
+        if b.cls == "pocket"
+    ]
+    if len(pockets_clean) < 1:
+        raise HTTPException(status_code=400, detail="Keine Löcher zum Übertragen vorhanden.")
+
+    with _yolo_label_lock:
+        meta = _load_yolo_meta()
+        if req.id not in meta:
+            raise HTTPException(status_code=404, detail="Bild-ID nicht gefunden.")
+        ids = sorted(meta.keys())
+        # Group into contiguous camera sessions (gap > window_ms starts a new session)
+        sessions: List[List[str]] = []
+        prev_ms: Optional[int] = None
+        for k in ids:
+            try:
+                ms = int(k.split("_")[-1])
+            except ValueError:
+                ms = 0
+            if prev_ms is None or (ms - prev_ms) > req.window_ms:
+                sessions.append([])
+            sessions[-1].append(k)
+            prev_ms = ms
+        target_session = next((s for s in sessions if req.id in s), [req.id])
+        updated_ids: List[str] = []
+        for tid in target_session:
+            ball_boxes = [b for b in meta[tid].get("boxes", []) if str(b.get("cls", "")).lower() != "pocket"]
+            meta[tid]["boxes"] = ball_boxes + [dict(p) for p in pockets_clean]
+            updated_ids.append(tid)
+        _save_yolo_meta(meta)
+    return {"ok": True, "updated_count": len(updated_ids), "updated_ids": updated_ids}
+
+
+def _run_pocket_autofill_bg() -> None:
+    global _yolo_train_running
+    import subprocess
+    import sys
+
+    try:
+        script_path = Path(__file__).resolve().parent.parent / "scripts" / "train_maxim_yolo.py"
+        proc = subprocess.run(
+            [sys.executable, str(script_path), "--auto-fill-pockets"],
+            cwd=str(script_path.parent.parent),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            err_tail = (proc.stderr or proc.stdout or "Unbekannter Fehler")[-400:]
+            YOLO_SNOOKER_STATUS.write_text(
+                json.dumps(
+                    {
+                        "state": "error",
+                        "message": f"Loch-Auto-Fill fehlgeschlagen: {err_tail}",
+                        "progress": 0.0,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+    except Exception as exc:
+        YOLO_SNOOKER_STATUS.write_text(
+            json.dumps(
+                {"state": "error", "message": f"Fehler: {exc}", "progress": 0.0},
+                indent=2,
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    finally:
+        _yolo_train_running = False
+
+
+@app.post("/api/yolo-label/auto-pockets")
+async def yolo_label_auto_pockets():
+    global _yolo_train_running
+    if _yolo_train_running:
+        raise HTTPException(status_code=409, detail="Es läuft bereits ein Training / Auto-Fill.")
+    with _yolo_label_lock:
+        meta = _load_yolo_meta()
+        with_pockets = sum(
+            1
+            for v in meta.values()
+            if sum(1 for b in v.get("boxes", []) if str(b.get("cls", "")).lower() == "pocket") >= 6
+        )
+        missing_pockets = len(meta) - with_pockets
+    if with_pockets < 6:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Bitte zuerst mindestens 6–15 Bilder mit 6 Löchern labeln (aktuell {with_pockets}).",
+        )
+    if missing_pockets <= 0:
+        return {
+            "ok": True,
+            "status": {
+                "state": "done",
+                "message": "Alle Bilder haben bereits 6 Löcher – du kannst direkt trainieren!",
+                "progress": 100.0,
+            },
+        }
+    _yolo_train_running = True
+    YOLO_SNOOKER_DIR.mkdir(parents=True, exist_ok=True)
+    init_status = {
+        "state": "preparing",
+        "message": f"Lerne 6 Löcher aus {with_pockets} Bildern → fülle {missing_pockets} restliche Bilder …",
+        "progress": 4.0,
+    }
+    YOLO_SNOOKER_STATUS.write_text(json.dumps(init_status, indent=2, ensure_ascii=False), encoding="utf-8")
+    threading.Thread(target=_run_pocket_autofill_bg, daemon=True, name="autofill-pockets-yolo").start()
+    return {"ok": True, "status": init_status}
+
+
 @app.delete("/api/yolo-label/item/{item_id}")
 async def yolo_label_delete(item_id: str):
     safe_id = Path(item_id).name
@@ -628,6 +867,8 @@ def _run_custom_yolo_train_bg() -> None:
         if proc.returncode == 0:
             with pipeline.frame_lock:
                 reloaded = pipeline.detector.custom_yolo_snooker.reload()
+                if hasattr(pipeline, "reset_yolo_pocket_calibration"):
+                    pipeline.reset_yolo_pocket_calibration()
                 pipeline.tracker.reset_baseline()
             st = _read_yolo_train_status()
             if reloaded:
@@ -894,7 +1135,7 @@ async def simulator_shot(req: SimShotRequest):
 async def simulator_reset(req: Optional[SimResetRequest] = None):
     rack_mode = req.rack_mode if req else None
     pipeline.source.simulator.reset_rack(mode=rack_mode)
-    if pipeline.game_mode_selection == "auto":
+    if pipeline.can_detect_mode:
         pipeline._needs_game_mode_detect = True
     pipeline.reset_baseline("Simulator-Rack zurückgesetzt", reset_inventory=True)
     return {"ok": True, "rack_mode": pipeline.source.simulator.rack_mode}
@@ -941,6 +1182,7 @@ async def video_stream(view: str):
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     await ws_manager.connect(ws)
+    await _on_admin_connected()
     # Immediately send current table health & shared match state so every device joins live in sync
     try:
         initial = VisionEvent(
@@ -949,23 +1191,15 @@ async def websocket_endpoint(ws: WebSocket):
             message=pipeline.latest_health.message,
         )
         await ws.send_text(initial.model_dump_json())
-        # Keep stored match state's gameMode aligned with live vision tracker before syncing newly joined devices!
-        synced_state = dict(match_store.state)
-        synced_state["gameMode"] = pipeline.tracker.game_mode
-        await ws.send_text(
-            json.dumps(
-                {
-                    "type": "match_state",
-                    "version": match_store.version,
-                    "state": synced_state,
-                    "initial": True,
-                    "server_rules": True,
-                }
-            )
-        )
+        # Snapshot mode and rack together, including during camera reconnects.
+        with pipeline.frame_lock:
+            mode = pipeline.locked_mode or pipeline.tracker.game_mode
+            snapshot = match_message(initial=True)
+            snapshot["state"] = {**snapshot["state"], "gameMode": mode}
+        await ws.send_json(snapshot)
         gm_evt = VisionEvent(
             type="game_mode",
-            game_mode=pipeline.tracker.game_mode,
+            game_mode=mode,
             message=pipeline.game_mode_report.reason,
         )
         await ws.send_text(gm_evt.model_dump_json())
@@ -987,15 +1221,56 @@ async def websocket_endpoint(ws: WebSocket):
             action = msg.get("action")
             if action == "reset_baseline":
                 pipeline.reset_baseline("Baseline nach Undo neu eingelesen")
+            elif action == "set_camera_enabled":
+                want_cam = bool(msg.get("enabled", True))
+                with pipeline.frame_lock:
+                    pipeline.set_camera_enabled(want_cam)
+                    state = deepcopy(match_store.state)
+                    state["cameraEnabled"] = want_cam
+                    if not want_cam:
+                        session.review = ""
+                        if state.get("rack") and not state.get("events"):
+                            state.pop("rack", None)
+                        pipeline.tracker.reset_baseline(reset_inventory=True)
+                    match_store.commit(state)
+                    if want_cam:
+                        if (
+                            pipeline.source.mode != "stream"
+                            and os.environ.get("VISION_AUTOCONNECT", "1") == "1"
+                            and "PYTEST_CURRENT_TEST" not in os.environ
+                        ):
+                            threading.Thread(
+                                target=_auto_connect_saved_camera,
+                                daemon=True,
+                                name="auto-connect-camera",
+                            ).start()
+                        if not session.rack:
+                            pipeline.start_auto_game_detection("Kamera aktiviert – erkenne Spielmodus …")
+                await broadcast_json_all(match_message())
             elif action == "set_game_mode":
                 req_mode = msg.get("mode")
                 if req_mode in ("auto", "snooker", "8ball", "pyramid"):
-                    pipeline.set_game_mode(req_mode)
+                    with pipeline.frame_lock:
+                        if not pipeline.camera_enabled and session.rack and not match_store.state.get("events"):
+                            state = deepcopy(match_store.state)
+                            state.pop("rack", None)
+                            match_store.commit(state)
+                        if not session.rack:
+                            pipeline.tracker.reset_baseline(reset_inventory=True)
+                        rep = pipeline.set_game_mode(req_mode)
+                        if not session.rack and req_mode != "auto":
+                            match_store.update({"gameMode": rep.active})
+                    if not session.rack and not pipeline.camera_enabled:
+                        await broadcast_json_all(match_message())
             elif action == "set_paused":
+                had_review = False
                 with pipeline.frame_lock:
                     pipeline.set_paused(bool(msg.get("paused", False)))
-                    if not pipeline.paused:
+                    if not pipeline.paused and session.review:
                         session.review = ""
+                        had_review = True
+                if had_review:
+                    await broadcast_json_all(match_message())
             elif action == "lock_rack":
                 try:
                     await lock_rack()
@@ -1032,14 +1307,19 @@ async def websocket_endpoint(ws: WebSocket):
                                 state = match_store.state.copy()
                                 state.pop("rack", None)
                                 state.update({k: incoming[k] for k in state if k in incoming})
-                                if state["gameMode"] != pipeline.tracker.game_mode:
-                                    raise ValueError("Spielmodus zuerst am Tisch wählen")
                                 match_store.commit(state)
-                                pipeline._stable_rack = 0
                                 session.review = ""
-                                pipeline.reset_baseline("Neues Spiel", reset_inventory=True)
+                                if pipeline.paused:
+                                    pipeline.set_paused(False)
+                                if pipeline.camera_enabled:
+                                    pipeline.start_auto_game_detection("Neues Spiel – erkenne Spielmodus …")
+                                else:
+                                    pipeline.tracker.reset_baseline(reset_inventory=True)
+                                    cur_mode = state.get("gameMode", "snooker")
+                                    if cur_mode in ("snooker", "8ball", "pyramid"):
+                                        pipeline.set_game_mode(cur_mode)
                             else:
-                                if session.rack:
+                                if session.rack and pipeline.camera_enabled and not session.rack.get("manual"):
                                     if session.rack["mode"] == "8ball" and isinstance(incoming.get("pool8State"), dict):
                                         pool = deepcopy(match_store.state["pool8State"])
                                         change = incoming["pool8State"]
@@ -1058,11 +1338,13 @@ async def websocket_endpoint(ws: WebSocket):
                 if error:
                     await ws.send_json(match_message(error=error))
                 elif action == "sync_match":
-                    await ws_manager.broadcast_json(match_message(sender_id=msg.get("sender_id"),
+                    await broadcast_json_all(match_message(sender_id=msg.get("sender_id"),
                         reset_rack=reset_rack), exclude=ws if "version" not in msg else None)
             elif action == "ping":
                 await ws.send_text(json.dumps({"type": "pong"}))
     except WebSocketDisconnect:
         ws_manager.disconnect(ws)
+        await _on_admin_disconnected()
     except Exception:
         ws_manager.disconnect(ws)
+        await _on_admin_disconnected()

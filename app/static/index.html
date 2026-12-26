@@ -260,9 +260,8 @@
           <span class="pill" id="detector-pill">Detektor: …</span>
           <span class="pill" id="clients-pill">Scoreboards: <strong id="clients-count">0</strong></span>
           <span class="pill" id="fps-pill">0 FPS</span>
-          <a class="link-btn" href="/yolo-label" target="_blank" rel="noreferrer">🚀 Custom YOLO (Snooker)</a>
-          <a class="link-btn" href="/label" target="_blank" rel="noreferrer">🎯 8-Ball Crops labeln</a>
-          <a class="link-btn" id="scoreboard-link" href="http://127.0.0.1:4321/scoreboard" target="_blank" rel="noreferrer">Scoreboard öffnen ↗</a>
+          <a class="link-btn" href="/yolo-label" target="_blank" rel="noreferrer">🎯 YOLO Label Studio</a>
+          <a class="link-btn" id="scoreboard-link" href="http://localhost:4321/scoreboard" target="_blank" rel="noreferrer">Scoreboard öffnen ↗</a>
         </div>
       </header>
 
@@ -290,13 +289,9 @@
                 <button data-gm="8ball" type="button">8-Ball Pool</button>
                 <button data-gm="pyramid" type="button">Pyramide</button>
                 <p id="rack-state" class="hint" role="status"></p>
-                <button id="btn-lock-rack" type="button" title="Sichtbare Kugeln als Anfangsbestand übernehmen">Startbestand bestätigen</button>
               </div>
               <div class="btn-group">
-                <span style="font-size:0.82rem;color:var(--muted);font-weight:700;align-self:center;">Detektor:</span>
-                <button data-det="yolo" type="button">YOLO Allround</button>
-                <button data-det="yolo_snooker" type="button">YOLO Snooker</button>
-                <button data-det="opencv_raw" type="button">OpenCV Raw</button>
+                <span class="pill ok" id="custom-yolo-badge">KI: Custom YOLO aktiv</span>
               </div>
             </div>
 
@@ -578,31 +573,6 @@
         });
       });
 
-      document.getElementById("btn-lock-rack").addEventListener("click", async () => {
-        const res = await fetch("/api/rack/lock", { method: "POST" });
-        const data = await res.json();
-        if (!res.ok) alert(data.detail);
-        pollState();
-      });
-
-      document.querySelectorAll("[data-det]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const backend = btn.dataset.det;
-          const res = await fetch("/api/detector", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ backend }),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            detectBanner.className = "banner error";
-            detectBanner.textContent = data.detail || "Detektor nicht verfügbar.";
-          } else {
-            pollState();
-          }
-        });
-      });
-
       // Simulator buttons
       document.querySelectorAll("[data-pot]").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -826,16 +796,13 @@
           healthPill.className = `pill ${s.health.level}`;
           healthText.textContent = s.health.message;
           clientsCount.textContent = s.connected_clients;
-          const ready = s.ready_frames >= 8;
-          const lock = document.getElementById("btn-lock-rack");
-          lock.disabled = s.rack_locked || !ready || s.mode === "file";
           const reds = s.game_mode?.active === "snooker" ? " · " + (s.remaining.red || 0) + " Rote" : "";
           const pending = s.pending.length ? " · Zurücklegen: " + s.pending.join(", ") : "";
           document.getElementById("rack-state").textContent = s.review ||
-            (s.rack_locked ? "Bestand gespeichert" + reds + pending :
+            (s.rack_locked ? "Spiel aktiv" + reds + pending :
               s.mode === "file" ? "Videoanalyse ohne Wertung" :
-              ready ? s.ball_count + " Kugeln sichtbar · Bestand prüfen und bestätigen" :
-              "Warte auf einen ruhigen Tisch");
+              s.game_mode?.auto_detected ? `${s.game_mode.reason} (${s.ball_count} Kugeln)` :
+              (s.game_mode?.reason || "Kein Spiel erkannt – Kugeln aufbauen oder Modus wählen"));
           fpsPill.textContent = `${s.fps} FPS · ${s.tracker_state}`;
           if (s.game_mode) {
             const gmNames = { snooker: "Snooker", "8ball": "8-Ball Pool", pyramid: "Pyramide" };
@@ -844,18 +811,19 @@
             gamemodePill.title = s.game_mode.reason || "";
             document.querySelectorAll("[data-gm]").forEach((btn) => {
               btn.classList.toggle("active", btn.dataset.gm === s.game_mode.selected);
+              btn.disabled = s.rack_locked && btn.dataset.gm !== s.game_mode.active;
+              btn.title = btn.disabled ? "Moduswechsel nach „Neues Spiel“ im Scoreboard" : "";
             });
           }
           if (s.detector) {
-            detectorPill.textContent = `${s.detector.backend.toUpperCase()} · ${s.detector.detect_ms}ms · ${s.detector.device}`;
-            document.querySelectorAll("[data-det]").forEach((btn) => {
-              btn.classList.toggle("active", btn.dataset.det === s.detector.backend);
-              if (s.detector.available && s.detector.available[btn.dataset.det] === false) {
-                btn.style.opacity = "0.45";
-              } else {
-                btn.style.opacity = "1";
-              }
-            });
+            const detName = s.detector.custom_yolo_snooker_active ? "Custom YOLO" : s.detector.backend.toUpperCase();
+            detectorPill.textContent = `${detName} · ${s.detector.detect_ms}ms · ${s.detector.device}`;
+            const badge = document.getElementById("custom-yolo-badge");
+            if (badge) {
+              badge.textContent = s.detector.custom_yolo_snooker_active
+                ? `KI: Custom YOLO (${s.detector.detect_ms} ms)`
+                : `KI: ${detName} (${s.detector.detect_ms} ms)`;
+            }
           }
           if (s.saved_stream_url && document.activeElement !== streamUrlInput && !streamUrlInput.value) {
             streamUrlInput.value = s.saved_stream_url;
