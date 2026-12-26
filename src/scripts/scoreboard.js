@@ -112,6 +112,7 @@ const winnerReplayBtn = document.querySelector("[data-winner-replay]");
 const winnerNextBtn = document.querySelector("[data-winner-next]");
 
 const championOverlayEl = document.querySelector("[data-champion-overlay]");
+const championTrophyEl = document.querySelector("[data-champion-trophy]");
 const championEyebrowEl = document.querySelector("[data-champion-eyebrow]");
 const championNameEl = document.querySelector("[data-champion-name]");
 const championSubtitleEl = document.querySelector("[data-champion-subtitle]");
@@ -212,6 +213,8 @@ function defaultPool8State(keepTeams = null) {
     activeTeamIdx: 0,
     pottedBalls: [],
     winnerTeamIdx: null,
+    loserTeamIdx: null,
+    lossType: "",
     winReason: "",
   };
 }
@@ -651,6 +654,17 @@ function playChampionFanfare() {
   });
 }
 
+function playEarlyEightFailSound() {
+  // Playful comedic descending "womp-womp-wooomp" brass/triangle sting for losing on the 8-ball
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  playTone(ctx, 392.0, 0.0, 0.24, { type: "triangle", gain: 0.22, endFreq: 378.0 });
+  playTone(ctx, 369.99, 0.24, 0.24, { type: "triangle", gain: 0.22, endFreq: 356.0 });
+  playTone(ctx, 349.23, 0.48, 0.24, { type: "triangle", gain: 0.22, endFreq: 336.0 });
+  playTone(ctx, 311.13, 0.72, 0.72, { type: "sawtooth", gain: 0.11, endFreq: 261.63 });
+  playTone(ctx, 155.56, 0.72, 0.72, { type: "triangle", gain: 0.18, endFreq: 130.81 });
+}
+
 function triggerChampionConfetti() {
   triggerConfettiBurst(34);
   setTimeout(() => triggerConfettiBurst(26), 280);
@@ -720,12 +734,64 @@ function getCurrentFrameWinnerInfo() {
   if (gameMode === "8ball" && pool8State.winnerTeamIdx !== null) {
     const wTeam = pool8State.teams[pool8State.winnerTeamIdx];
     const [t1, t2] = pool8State.teams;
+    const reasonText = String(pool8State.winReason || "");
+    const lowerReason = reasonText.toLowerCase();
+    const inferredLoss =
+      pool8State.lossType === "early_eight" ||
+      pool8State.lossType === "eight_with_white" ||
+      typeof pool8State.loserTeamIdx === "number" ||
+      lowerReason.includes("zu frueh") ||
+      lowerReason.includes("zu früh") ||
+      lowerReason.includes("mit weiss") ||
+      lowerReason.includes("mit weiß") ||
+      lowerReason.includes("verloren");
+    const isWhiteWithEight =
+      pool8State.lossType === "eight_with_white" ||
+      lowerReason.includes("mit weiss") ||
+      lowerReason.includes("mit weiß");
+    const loserIdx =
+      typeof pool8State.loserTeamIdx === "number"
+        ? pool8State.loserTeamIdx
+        : 1 - pool8State.winnerTeamIdx;
+    const lTeam = pool8State.teams[loserIdx];
+
+    if (inferredLoss) {
+      return {
+        key: `8ball:${lockedRack?.id || "local"}:${events[0]?.id || "end"}:${pool8State.winnerTeamIdx}:loss`,
+        variant: "loss",
+        trophy: "💀",
+        eyebrow: isWhiteWithEight
+          ? "8 MIT WEISS · DIREKT VERLOREN"
+          : "8 ZU FRÜH · DIREKT VERLOREN",
+        championName: `${lTeam?.name || "Team"} verliert!`,
+        bannerTitle: isWhiteWithEight
+          ? `💀 ${lTeam?.name || "Team"} locht 8 + Weiß – Direkt verloren! (🏆 ${wTeam?.name || "Gegner"} gewinnt)`
+          : `💀 ${lTeam?.name || "Team"} locht die 8 zu früh – Direkt verloren! (🏆 ${wTeam?.name || "Gegner"} gewinnt)`,
+        subtitle:
+          reasonText ||
+          (isWhiteWithEight
+            ? `${lTeam?.name || "Team"} hat die 8 zusammen mit Weiß gelocht – direkt verloren!`
+            : `${lTeam?.name || "Team"} hat die 8 Schwarz zu früh gelocht – direkt verloren!`),
+        podium: [t1, t2].map((t, i) => ({
+          rank: i === pool8State.winnerTeamIdx ? "🏆" : "💀",
+          name: t.name,
+          scoreText: `${t.wins} ${t.wins === 1 ? "Sieg" : "Siege"}`,
+          isFirst: i === pool8State.winnerTeamIdx,
+          isLoser: i === loserIdx,
+        })),
+        statsText: `🏆 Rack-Sieg geht an ${wTeam?.name || "Team"} · Satzstand ${t1.name} ${t1.wins} : ${t2.wins} ${t2.name}`,
+        replayBtnLabel: "💀 Meldung",
+      };
+    }
+
     return {
       key: `8ball:${lockedRack?.id || "local"}:${events[0]?.id || "end"}:${pool8State.winnerTeamIdx}`,
+      variant: "win",
+      trophy: "🏆",
       eyebrow: "RACK BEENDET · 8-BALL POOL",
       championName: wTeam?.name || "Team",
       bannerTitle: `🏆 ${wTeam?.name || "Team"} gewinnt das Rack!`,
-      subtitle: pool8State.winReason || "8 Schwarz versenkt!",
+      subtitle: reasonText || "8 Schwarz sauber versenkt!",
       podium: [t1, t2].map((t, i) => ({
         rank: i === pool8State.winnerTeamIdx ? "🏆" : "2.",
         name: t.name,
@@ -733,6 +799,7 @@ function getCurrentFrameWinnerInfo() {
         isFirst: i === pool8State.winnerTeamIdx,
       })),
       statsText: `Satzstand: ${t1.name} ${t1.wins} : ${t2.wins} ${t2.name}`,
+      replayBtnLabel: "🎉 Pokal",
     };
   }
 
@@ -765,6 +832,9 @@ function getCurrentFrameWinnerInfo() {
 
 function openChampionOverlay(info, { celebrate = true } = {}) {
   if (!championOverlayEl || !info) return;
+  const isLoss = info.variant === "loss";
+  championOverlayEl.classList.toggle("is-loss", isLoss);
+  if (championTrophyEl) championTrophyEl.textContent = info.trophy || (isLoss ? "💀" : "🏆");
   if (championEyebrowEl) championEyebrowEl.textContent = info.eyebrow;
   if (championNameEl) championNameEl.textContent = info.championName;
   if (championSubtitleEl) championSubtitleEl.textContent = info.subtitle;
@@ -772,7 +842,7 @@ function openChampionOverlay(info, { celebrate = true } = {}) {
     championPodiumEl.replaceChildren();
     info.podium.forEach((row) => {
       const div = document.createElement("div");
-      div.className = `champion-podium-row${row.isFirst ? " is-first" : ""}`;
+      div.className = `champion-podium-row${row.isFirst ? " is-first" : ""}${row.isLoser ? " is-loser" : ""}`;
       div.innerHTML = `<span>${escapeHtml(row.rank)} ${escapeHtml(row.name)}</span><span class="champion-podium-score">${escapeHtml(row.scoreText)}</span>`;
       championPodiumEl.append(div);
     });
@@ -784,8 +854,12 @@ function openChampionOverlay(info, { celebrate = true } = {}) {
   championOverlayOpen = true;
   championOverlayEl.hidden = false;
   if (celebrate) {
-    playChampionFanfare();
-    triggerChampionConfetti();
+    if (isLoss) {
+      playEarlyEightFailSound();
+    } else {
+      playChampionFanfare();
+      triggerChampionConfetti();
+    }
   }
 }
 
@@ -1603,19 +1677,27 @@ function evaluatePool8Shot({ turnId, pottedItems, source }) {
   if (hasEight) {
     const item = pottedItems.find((it) => it.ball === "eight_8") || pottedItems[0];
     let winnerIdx;
+    let loserIdx = null;
+    let lossType = "";
     let reason;
     if (ownRemainingBefore > 0) {
       winnerIdx = oppIdx;
-      reason = `${curTeam.name} hat die 8 Schwarz zu frueh gelocht (${ownRemainingBefore} eigene uebrig) – direkt verloren!`;
+      loserIdx = curIdx;
+      lossType = "early_eight";
+      reason = `${curTeam.name} hat die 8 Schwarz zu früh gelocht (${ownRemainingBefore} eigene übrig) – direkt verloren! Sieg geht an ${oppTeam.name}.`;
     } else if (hasWhite) {
       winnerIdx = oppIdx;
-      reason = `${curTeam.name} hat die 8 zusammen mit Weiss gelocht – direkt verloren!`;
+      loserIdx = curIdx;
+      lossType = "eight_with_white";
+      reason = `${curTeam.name} hat die 8 zusammen mit Weiß gelocht – direkt verloren! Sieg geht an ${oppTeam.name}.`;
     } else {
       winnerIdx = curIdx;
       reason = `${curTeam.name} locht die 8 Schwarz sauber ein und gewinnt das Rack!`;
     }
 
     pool8State.winnerTeamIdx = winnerIdx;
+    pool8State.loserTeamIdx = loserIdx;
+    pool8State.lossType = lossType;
     pool8State.winReason = reason;
     pool8State.teams[winnerIdx].wins += 1;
 
@@ -1643,7 +1725,12 @@ function evaluatePool8Shot({ turnId, pottedItems, source }) {
       pool8Snapshot: prevPool8,
     });
 
-    showLiveToast(`🏆 ${pool8State.teams[winnerIdx].name} gewinnt!`, winnerIdx === curIdx ? "ok" : "danger");
+    showLiveToast(
+      lossType
+        ? `💀 ${curTeam.name}: ${lossType === "eight_with_white" ? "8 + Weiß" : "8 zu früh"} – verloren! 🏆 ${oppTeam.name} gewinnt`
+        : `🏆 ${pool8State.teams[winnerIdx].name} gewinnt!`,
+      winnerIdx === curIdx ? "ok" : "danger"
+    );
     return;
   }
 
@@ -2284,15 +2371,21 @@ function renderGameModeChrome() {
     }
   }
 
-  // Winner Banner & Champion Celebration (Snooker Frame End, 8-Ball & 2-Player Pyramid)
+  // Winner / Early-8 Loser Banner & Overlay (Snooker Frame End, 8-Ball & 2-Player Pyramid)
   const winnerInfo = getCurrentFrameWinnerInfo();
   if (winnerBannerEl) {
     if (winnerInfo) {
+      const isLoss = winnerInfo.variant === "loss";
+      winnerBannerEl.classList.toggle("is-loss", isLoss);
       winnerTitleEl.textContent = winnerInfo.bannerTitle;
       const parts = [winnerInfo.subtitle, winnerInfo.statsText].filter(Boolean);
       winnerReasonEl.textContent = parts.join(" · ");
+      if (winnerReplayBtn) {
+        winnerReplayBtn.textContent = winnerInfo.replayBtnLabel || (isLoss ? "💀 Meldung" : "🎉 Pokal");
+      }
       winnerBannerEl.hidden = false;
     } else {
+      winnerBannerEl.classList.remove("is-loss");
       winnerBannerEl.hidden = true;
       if (championOverlayOpen) closeChampionOverlay();
     }
