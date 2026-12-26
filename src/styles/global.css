@@ -354,14 +354,25 @@ input:focus-visible {
 }
 
 .live-toast {
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  font-size: 0.9rem;
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 2400;
+  pointer-events: none;
+  max-width: min(680px, calc(100vw - 28px));
+  padding: 11px 18px;
+  border-radius: 12px;
+  font-size: 0.94rem;
   font-weight: 800;
-  border: 1px solid rgba(49, 210, 124, 0.48);
-  background: rgba(49, 210, 124, 0.16);
-  color: var(--accent-strong);
+  text-align: center;
+  border: 1px solid rgba(49, 210, 124, 0.58);
+  background: rgba(8, 28, 20, 0.92);
+  color: #b7ffda;
+  backdrop-filter: blur(12px);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.52),
+    0 0 22px rgba(49, 210, 124, 0.18);
 }
 
 .live-toast[hidden] {
@@ -369,15 +380,21 @@ input:focus-visible {
 }
 
 .live-toast[data-tone="warning"] {
-  border-color: rgba(244, 185, 66, 0.55);
-  background: rgba(244, 185, 66, 0.16);
-  color: #ffe3a8;
+  border-color: rgba(244, 185, 66, 0.65);
+  background: rgba(34, 24, 7, 0.94);
+  color: #ffe6a8;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.52),
+    0 0 22px rgba(244, 185, 66, 0.2);
 }
 
 .live-toast[data-tone="danger"] {
-  border-color: rgba(255, 107, 107, 0.55);
-  background: rgba(255, 107, 107, 0.16);
-  color: #ffc2c2;
+  border-color: rgba(255, 107, 107, 0.68);
+  background: rgba(42, 11, 15, 0.94);
+  color: #ffd0d4;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.52),
+    0 0 22px rgba(255, 107, 107, 0.22);
 }
 
 .right-column {
@@ -2000,7 +2017,12 @@ input:focus-visible {
 }
 
 .live-toast {
-  animation: bannerSlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: toastFloatIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes toastFloatIn {
+  0% { opacity: 0; transform: translate(-50%, 14px) scale(0.96); }
+  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 
 .winner-banner {
