@@ -101,7 +101,7 @@ import "../styles/global.css";
             type="button"
             class="quick-mode-pill"
             data-quick-mode-toggle
-            title="Zwischen Easy (-1) und Hard (-4) Foul-Modus umschalten"
+            title="Zwischen Easy (-1) und Hard (-4..-7 offiziell) Foul-Modus umschalten"
           >
             Easy (-1)
           </button>
@@ -220,7 +220,7 @@ import "../styles/global.css";
                   data-foul-mode="hard"
                   aria-pressed="false"
                 >
-                  Hard (-4)
+                  Hard (-4..-7)
                 </button>
               </div>
               <p class="mini-hint" data-mode-hint>
@@ -293,15 +293,20 @@ import "../styles/global.css";
               </button>
             </div>
 
-            <!-- Winner / Rack Over Banner (8-Ball & 2-Player Pyramid) -->
+            <!-- Winner / Frame Over Banner (Snooker, 8-Ball & 2-Player Pyramid) -->
             <div class="winner-banner" data-winner-banner hidden aria-live="polite">
               <div class="winner-content">
                 <strong class="winner-title" data-winner-title>🏆 Gewonnen!</strong>
                 <span class="winner-reason" data-winner-reason></span>
               </div>
-              <button type="button" class="winner-next-btn" data-winner-next>
-                Naechste Runde →
-              </button>
+              <div class="winner-banner-actions">
+                <button type="button" class="winner-replay-btn" data-winner-replay title="Siegerehrung nochmal abspielen">
+                  🎉 Pokal
+                </button>
+                <button type="button" class="winner-next-btn" data-winner-next>
+                  Naechste Runde →
+                </button>
+              </div>
             </div>
 
             <div class="turn-banner rack-status-bar" data-rack-panel hidden>
@@ -447,6 +452,28 @@ import "../styles/global.css";
           </aside>
         </section>
       </main>
+    </div>
+
+    <!-- Champion Frame-End Celebration Overlay (Local + Online Spectator Sync) -->
+    <div class="champion-overlay" data-champion-overlay hidden role="dialog" aria-modal="true" aria-label="Sieger des Frames">
+      <div class="champion-backdrop" data-champion-close></div>
+      <div class="champion-card">
+        <div class="champion-spotlight" aria-hidden="true"></div>
+        <div class="champion-trophy" aria-hidden="true">🏆</div>
+        <p class="champion-eyebrow" data-champion-eyebrow>FRAME BEENDET · SNOOKER</p>
+        <h2 class="champion-name" data-champion-name>Champion</h2>
+        <p class="champion-subtitle" data-champion-subtitle></p>
+        <div class="champion-podium" data-champion-podium></div>
+        <div class="champion-stats" data-champion-stats hidden></div>
+        <div class="champion-actions">
+          <button type="button" class="champion-btn is-primary" data-champion-new-game>
+            ↻ Neues Spiel starten
+          </button>
+          <button type="button" class="champion-btn is-ghost" data-champion-close>
+            Schliessen
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Fullscreen Live Camera Cinema Stage (Desktop + Mobile + TV Score-Bug) -->

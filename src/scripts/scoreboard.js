@@ -108,7 +108,17 @@ const respotDismissBtn = document.querySelector("[data-respot-dismiss]");
 const winnerBannerEl = document.querySelector("[data-winner-banner]");
 const winnerTitleEl = document.querySelector("[data-winner-title]");
 const winnerReasonEl = document.querySelector("[data-winner-reason]");
+const winnerReplayBtn = document.querySelector("[data-winner-replay]");
 const winnerNextBtn = document.querySelector("[data-winner-next]");
+
+const championOverlayEl = document.querySelector("[data-champion-overlay]");
+const championEyebrowEl = document.querySelector("[data-champion-eyebrow]");
+const championNameEl = document.querySelector("[data-champion-name]");
+const championSubtitleEl = document.querySelector("[data-champion-subtitle]");
+const championPodiumEl = document.querySelector("[data-champion-podium]");
+const championStatsEl = document.querySelector("[data-champion-stats]");
+const championNewGameBtn = document.querySelector("[data-champion-new-game]");
+const championCloseEls = document.querySelectorAll("[data-champion-close]");
 
 const singlePlayerBoardEl = document.querySelector("[data-single-player-board]");
 const pool8BoardEl = document.querySelector("[data-pool8-board]");
@@ -450,6 +460,10 @@ function getFoulPenalty() {
 
 function getEventPoints(ev) {
   if (ev.gameMode && ev.gameMode !== gameMode) return 0;
+  if (gameMode === "snooker") {
+    if (foulMode === "hard" && typeof ev.pointsHard === "number") return ev.pointsHard;
+    if (foulMode !== "hard" && typeof ev.pointsEasy === "number") return ev.pointsEasy;
+  }
   if (ev.type === "foul") {
     return gameMode === "snooker" ? getFoulPenalty() : 0;
   }
@@ -527,6 +541,8 @@ let autoModeReport = null;
 let soundEnabled = true;
 let audioCtx = null;
 let lastCelebratedEventId = null;
+let lastCelebratedWinnerKey = null;
+let championOverlayOpen = false;
 
 const BALL_PULSE_COLORS = {
   red: "rgba(220, 42, 62, 0.65)",
@@ -618,6 +634,165 @@ function playMissTap() {
   const ctx = ensureAudioContext();
   if (!ctx) return;
   playTone(ctx, 180, 0, 0.08, { type: "sine", gain: 0.08, endFreq: 110 });
+}
+
+function playChampionFanfare() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  [
+    [523.25, 0.0, 0.22, 0.16],
+    [659.25, 0.09, 0.24, 0.16],
+    [783.99, 0.18, 0.28, 0.18],
+    [1046.5, 0.28, 0.56, 0.20],
+    [1318.51, 0.36, 0.62, 0.14],
+  ].forEach(([f, t, d, g]) => {
+    playTone(ctx, f, t, d, { type: "sine", gain: g });
+    playTone(ctx, f * 2, t + 0.015, d * 0.55, { type: "triangle", gain: g * 0.24 });
+  });
+}
+
+function triggerChampionConfetti() {
+  triggerConfettiBurst(34);
+  setTimeout(() => triggerConfettiBurst(26), 280);
+  setTimeout(() => triggerConfettiBurst(20), 620);
+}
+
+function computeHighestBreak() {
+  const chrono = [...events].reverse();
+  let curPid = null;
+  let curPts = 0;
+  let best = { pts: 0, playerId: null };
+  for (const ev of chrono) {
+    if (ev.gameMode && ev.gameMode !== gameMode) continue;
+    if (ev.type === "pot") {
+      const add = gameMode === "pyramid" ? 1 : (BALL_META[ev.ball]?.points ?? 0);
+      if (ev.playerId === curPid) {
+        curPts += add;
+      } else {
+        curPid = ev.playerId;
+        curPts = add;
+      }
+      if (curPts > best.pts) {
+        best = { pts: curPts, playerId: ev.playerId };
+      }
+    } else {
+      curPid = null;
+      curPts = 0;
+    }
+  }
+  return best;
+}
+
+function getCurrentFrameWinnerInfo() {
+  if (gameMode === "snooker" && snookerState.endgameIdx >= ENDGAME_ORDER.length && players.length > 0) {
+    const scores = computeScores();
+    const ranked = [...players]
+      .map((p) => ({ id: p.id, name: p.name, score: scores.get(p.id) ?? 0 }))
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.name.localeCompare(b.name, "de")));
+    const top = ranked[0];
+    const tiedTop = ranked.filter((r) => r.score === top.score);
+    const hb = computeHighestBreak();
+    const hbName = hb.playerId != null ? getPlayerById(hb.playerId)?.name : null;
+    const scoreLine = ranked.map((r) => `${r.name} ${r.score}`).join(" : ");
+    const isTie = tiedTop.length > 1;
+    return {
+      key: `snooker:${lockedRack?.id || "local"}:${events[0]?.id || "end"}:${top.id}:${top.score}`,
+      eyebrow: "FRAME BEENDET · SNOOKER",
+      championName: isTie ? tiedTop.map((r) => r.name).join(" & ") : top.name,
+      bannerTitle: isTie
+        ? `🏆 Unentschieden: ${tiedTop.map((r) => r.name).join(" & ")}!`
+        : `🏆 ${top.name} gewinnt den Snooker-Frame!`,
+      subtitle: isTie
+        ? `Alle Kugeln abgeraeumt · Gleichstand (${top.score} Punkte)`
+        : players.length > 1
+          ? `Endstand: ${scoreLine}`
+          : `Frame abgeraeumt mit ${top.score} Punkten!`,
+      podium: ranked.slice(0, 4).map((r, i) => ({
+        rank: `${i + 1}.`,
+        name: r.name,
+        scoreText: `${r.score} Pkt`,
+        isFirst: r.score === top.score,
+      })),
+      statsText: hb.pts > 0 && hbName ? `🔥 Hoechstes Break: ${hb.pts} (${hbName})` : "",
+    };
+  }
+
+  if (gameMode === "8ball" && pool8State.winnerTeamIdx !== null) {
+    const wTeam = pool8State.teams[pool8State.winnerTeamIdx];
+    const [t1, t2] = pool8State.teams;
+    return {
+      key: `8ball:${lockedRack?.id || "local"}:${events[0]?.id || "end"}:${pool8State.winnerTeamIdx}`,
+      eyebrow: "RACK BEENDET · 8-BALL POOL",
+      championName: wTeam?.name || "Team",
+      bannerTitle: `🏆 ${wTeam?.name || "Team"} gewinnt das Rack!`,
+      subtitle: pool8State.winReason || "8 Schwarz versenkt!",
+      podium: [t1, t2].map((t, i) => ({
+        rank: i === pool8State.winnerTeamIdx ? "🏆" : "2.",
+        name: t.name,
+        scoreText: `${t.wins} ${t.wins === 1 ? "Sieg" : "Siege"}`,
+        isFirst: i === pool8State.winnerTeamIdx,
+      })),
+      statsText: `Satzstand: ${t1.name} ${t1.wins} : ${t2.wins} ${t2.name}`,
+    };
+  }
+
+  if (gameMode === "pyramid" && players.length === 2) {
+    const scores = computeScores();
+    const ranked = [...players]
+      .map((p) => ({ id: p.id, name: p.name, score: scores.get(p.id) ?? 0 }))
+      .sort((a, b) => b.score - a.score);
+    if (ranked[0].score >= 8) {
+      const scoreLine = ranked.map((r) => `${r.name} ${r.score}`).join(" : ");
+      return {
+        key: `pyramid:${lockedRack?.id || "local"}:${events[0]?.id || "end"}:${ranked[0].id}`,
+        eyebrow: "RACK BEENDET · PYRAMIDE",
+        championName: ranked[0].name,
+        bannerTitle: `🏆 ${ranked[0].name} gewinnt (8 Kugeln)!`,
+        subtitle: `Endstand: ${scoreLine}`,
+        podium: ranked.map((r, i) => ({
+          rank: `${i + 1}.`,
+          name: r.name,
+          scoreText: `${r.score} Kugeln`,
+          isFirst: i === 0,
+        })),
+        statsText: "",
+      };
+    }
+  }
+
+  return null;
+}
+
+function openChampionOverlay(info, { celebrate = true } = {}) {
+  if (!championOverlayEl || !info) return;
+  if (championEyebrowEl) championEyebrowEl.textContent = info.eyebrow;
+  if (championNameEl) championNameEl.textContent = info.championName;
+  if (championSubtitleEl) championSubtitleEl.textContent = info.subtitle;
+  if (championPodiumEl) {
+    championPodiumEl.replaceChildren();
+    info.podium.forEach((row) => {
+      const div = document.createElement("div");
+      div.className = `champion-podium-row${row.isFirst ? " is-first" : ""}`;
+      div.innerHTML = `<span>${escapeHtml(row.rank)} ${escapeHtml(row.name)}</span><span class="champion-podium-score">${escapeHtml(row.scoreText)}</span>`;
+      championPodiumEl.append(div);
+    });
+  }
+  if (championStatsEl) {
+    championStatsEl.hidden = !info.statsText;
+    championStatsEl.textContent = info.statsText;
+  }
+  championOverlayOpen = true;
+  championOverlayEl.hidden = false;
+  if (celebrate) {
+    playChampionFanfare();
+    triggerChampionConfetti();
+  }
+}
+
+function closeChampionOverlay() {
+  if (!championOverlayEl) return;
+  championOverlayOpen = false;
+  championOverlayEl.hidden = true;
 }
 
 function renderSoundButton() {
@@ -858,6 +1033,10 @@ function applyRemoteMatchState(msg) {
         : null;
 
   editingEventId = null;
+  if (msg.initial) {
+    const initialWinner = getCurrentFrameWinnerInfo();
+    lastCelebratedWinnerKey = initialWinner ? initialWinner.key : null;
+  }
   if (msg.initial && gameMode !== "8ball" && players.length > 1) {
     sortDisplayByScore();
   }
@@ -867,6 +1046,8 @@ function applyRemoteMatchState(msg) {
     scheduleSort();
   }
   if (msg.reset_rack) {
+    lastCelebratedWinnerKey = null;
+    closeChampionOverlay();
     clearSortTimer();
     sortStatusEl.hidden = true;
     showLiveToast(
@@ -940,6 +1121,8 @@ function loadState() {
     if (saved.previewView === "warped" || saved.previewView === "raw") previewView = saved.previewView;
     if (typeof saved.soundEnabled === "boolean") soundEnabled = saved.soundEnabled;
     lastCelebratedEventId = events[0]?.id ?? null;
+    const savedWinner = getCurrentFrameWinnerInfo();
+    lastCelebratedWinnerKey = savedWinner ? savedWinner.key : null;
     if (typeof saved.userExplicitlyDisconnected === "boolean") {
       userExplicitlyDisconnected = saved.userExplicitlyDisconnected;
     }
@@ -1175,73 +1358,122 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
     return;
   }
 
-  // Validate strict Snooker sequence (applies identically in Easy & Hard; only penalty -1 vs -4 differs)
+  // Validate Snooker rules (Easy Mode: valid balls count & -1 per wrong ball; Hard Mode: official 0 + -4..-7)
+  const phase = snookerState.expected;
+  const egIdx = Math.min(snookerState.endgameIdx, ENDGAME_ORDER.length - 1);
+  const targetBall = ENDGAME_ORDER[egIdx];
   let foulReason = "";
-  if (hasWhite) {
-    foulReason = "Weiss gelocht";
-  } else if (snookerState.expected === "red") {
-    if (colorsPotted.length > 0) {
-      foulReason = `Falsche Kugel (${BALL_META[colorsPotted[0].ball]?.label || "Farbe"} statt Rot)`;
-    }
-  } else if (snookerState.expected === "color") {
-    if (redsPotted.length > 0) {
-      foulReason = "Falsche Kugel (Rot statt Farbe)";
-    } else if (colorsPotted.length > 1) {
-      foulReason = "Mehrere Farben gleichzeitig gelocht";
-    }
-  } else if (snookerState.expected === "endgame") {
-    const targetBall = ENDGAME_ORDER[Math.min(snookerState.endgameIdx, ENDGAME_ORDER.length - 1)];
-    if (pottedItems.length > 1 || balls[0] !== targetBall) {
-      foulReason = `Endspiel-Foul (erwartet: ${BALL_META[targetBall]?.label || targetBall})`;
+  if (phase === "red") {
+    if (hasWhite && colorsPotted.length > 0) foulReason = "Weisse & Farbe statt Rot";
+    else if (hasWhite) foulReason = "Weisse gelocht";
+    else if (colorsPotted.length > 0) foulReason = "Farbe statt Rot";
+  } else if (phase === "color") {
+    if (hasWhite && colorsPotted.length === 1 && redsPotted.length === 0) foulReason = "Weisse gelocht";
+    else if (redsPotted.length > 0 && colorsPotted.length > 0) foulReason = "Ungueltig auf Farbe (nur 1 Farbe erlaubt)";
+    else if (colorsPotted.length > 1) foulReason = "Mehrere Farben gleichzeitig";
+    else if (redsPotted.length > 0) foulReason = "Rot statt Farbe";
+    else if (hasWhite) foulReason = "Weisse gelocht";
+  } else if (phase === "endgame") {
+    if (balls.length > 0 && (balls.length !== 1 || balls[0] !== targetBall)) {
+      if (hasWhite && (colorsPotted.length === 0 || (colorsPotted.length === 1 && colorsPotted[0].ball === targetBall)) && redsPotted.length === 0) {
+        foulReason = "Weisse gelocht";
+      } else {
+        foulReason = `Falsche Reihenfolge (${BALL_META[targetBall]?.label || targetBall} war dran)`;
+      }
     }
   }
 
   if (foulReason) {
-    const whiteScratchWithValid =
-      hasWhite &&
-      ((snookerState.expected === "red" && redsPotted.length > 0 && colorsPotted.length === 0) ||
-        (snookerState.expected === "color" && colorsPotted.length === 1 && redsPotted.length === 0));
+    const fmtSigned = (v) => (v > 0 ? `+${v}` : String(v));
+    const breakdown = (ptsFn) => {
+      const order = [];
+      const cnt = new Map();
+      balls.forEach((b) => {
+        if (!cnt.has(b)) order.push(b);
+        cnt.set(b, (cnt.get(b) || 0) + 1);
+      });
+      return order.map((b) => `${cnt.get(b)}× ${formatBallLabelClean(b)} (${fmtSigned(ptsFn(b) * cnt.get(b))})`).join(", ");
+    };
 
-    if (whiteScratchWithValid) {
-      pottedItems
-        .filter((it) => it.ball !== "white")
-        .forEach((item) => {
-          events.unshift({
-            id: item.event_id || makeId("ev"),
-            turnId,
-            gameMode: "snooker",
-            playerId: shooterId,
-            type: "pot",
-            ball: item.ball,
-            pocket: item.pocket || null,
-            pocketLabel: item.pocketLabel || null,
-            source,
-            timestamp: item.timestamp || new Date().toISOString(),
-          });
-        });
+    let pointsEasy = -balls.length;
+    let easyBreakdown = breakdown(() => -1);
+    if (phase === "red") {
+      pointsEasy = redsPotted.length - (balls.length - redsPotted.length);
+      easyBreakdown = breakdown((b) => (b === "red" ? 1 : -1));
+    } else if (phase === "color" && hasWhite && colorsPotted.length === 1 && redsPotted.length === 0) {
+      const cPts = BALL_META[colorsPotted[0].ball]?.points ?? 2;
+      pointsEasy = cPts - 1;
+      easyBreakdown = breakdown((b) => (b === "white" ? -1 : cPts));
+    } else if (phase === "endgame" && hasWhite && colorsPotted.length === 1 && colorsPotted[0].ball === targetBall && redsPotted.length === 0) {
+      const cPts = BALL_META[targetBall]?.points ?? 2;
+      pointsEasy = cPts - 1;
+      easyBreakdown = breakdown((b) => (b === targetBall ? cPts : -1));
     }
 
-    const whiteItem = pottedItems.find((it) => it.ball === "white") || pottedItems[0];
+    const highestBall = balls.reduce(
+      (best, b) => ((BALL_META[b]?.points ?? 0) > (BALL_META[best]?.points ?? 0) ? b : best),
+      balls[0] || "white"
+    );
+    const highestVal = BALL_META[highestBall]?.points ?? 0;
+    const pointsHard = -Math.max(4, highestVal);
+    const hardReason =
+      highestVal > 4
+        ? `Hard-Foul (${pointsHard}, hoechste Kugel: ${formatBallLabelClean(highestBall)})`
+        : `Hard-Foul (${pointsHard})`;
+
+    const easyEndgameValidWhite =
+      foulMode !== "hard" &&
+      phase === "endgame" &&
+      hasWhite &&
+      colorsPotted.length === 1 &&
+      colorsPotted[0].ball === targetBall &&
+      redsPotted.length === 0;
+
+    const respotsHard = [...(hasWhite ? ["white"] : []), ...new Set(colorsPotted.map((c) => c.ball))];
+    const respotsEasy =
+      phase === "endgame" && hasWhite && colorsPotted.length === 1 && colorsPotted[0].ball === targetBall && redsPotted.length === 0
+        ? ["white"]
+        : respotsHard;
+    const respotTxtEasy = respotsEasy.length ? ` · ${respotsEasy.map(formatBallLabelClean).join(", ")} zuruecklegen` : "";
+    const respotTxtHard = respotsHard.length ? ` · ${respotsHard.map(formatBallLabelClean).join(", ")} zuruecklegen` : "";
+    const noteEasy = `${easyBreakdown} → ${fmtSigned(pointsEasy)} · ${foulReason}${respotTxtEasy}`;
+    const noteHard = `${hardReason} · ${foulReason}${respotTxtHard}`;
+
+    const primaryItem = pottedItems.find((it) => it.ball === "white") || pottedItems[0];
     events.unshift({
-      id: whiteItem.event_id || makeId("ev"),
+      id: primaryItem.event_id || makeId("ev"),
       turnId,
       gameMode: "snooker",
       playerId: shooterId,
       type: "foul",
-      ball: hasWhite ? "white" : whiteItem.ball,
+      ball: hasWhite ? "white" : highestBall,
       pottedBalls: [...balls],
-      pocket: whiteItem.pocket || null,
-      pocketLabel: whiteItem.pocketLabel || null,
-      note: foulReason,
+      pointsEasy,
+      pointsHard,
+      noteEasy,
+      noteHard,
+      pocket: primaryItem.pocket || null,
+      pocketLabel: primaryItem.pocketLabel || null,
+      note: foulMode === "hard" ? noteHard : noteEasy,
       source,
-      timestamp: whiteItem.timestamp || new Date().toISOString(),
+      timestamp: primaryItem.timestamp || new Date().toISOString(),
     });
 
-    // Remind players to respot White and/or any potted colored ball!
-    const respots = [...new Set(colorsPotted.map((c) => c.ball))];
-    if (hasWhite && !respots.includes("white")) respots.unshift("white");
-    if (respots.length > 0) {
-      snookerState.pendingRespots = respots;
+    if (easyEndgameValidWhite) {
+      snookerState.endgameIdx = Math.min(ENDGAME_ORDER.length, snookerState.endgameIdx + 1);
+      snookerState.pendingRespots = ["white"];
+    } else if (respotsHard.length > 0) {
+      snookerState.pendingRespots = respotsHard;
+    }
+
+    // Final Black foul finishes frame (unless tied -> respot Black)
+    if (prevSnooker.expected === "endgame" && prevSnooker.endgameIdx === ENDGAME_ORDER.length - 1) {
+      const scoresNow = computeScores();
+      const vals = players.map((p) => scoresNow.get(p.id) ?? 0);
+      const maxVal = Math.max(...vals);
+      const tied = vals.filter((v) => v === maxVal).length > 1;
+      snookerState.endgameIdx = tied ? ENDGAME_ORDER.length - 1 : ENDGAME_ORDER.length;
+      snookerState.pendingRespots = tied ? (hasWhite ? ["white", "black"] : ["black"]) : [];
     }
 
     snookerState.expected = snookerState.redsRemaining > 0 ? "red" : "endgame";
@@ -1257,21 +1489,11 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
     });
 
     const nextP = getPlayerById(activePlayerId);
-    if (whiteScratchWithValid) {
-      const gained = pottedItems
-        .filter((it) => it.ball !== "white")
-        .reduce((acc, it) => acc + (BALL_META[it.ball]?.points ?? 1), 0);
-      const net = gained + getFoulPenalty();
-      showLiveToast(
-        `${shooterName}: +${gained} & Weiss (${getFoulPenalty()}) = ${net >= 0 ? "+" : ""}${net} · Bitte Weisse wieder auflegen!${switchTurn && nextP ? " → " + nextP.name : ""}`,
-        "warning"
-      );
-    } else {
-      showLiveToast(
-        `Foul (${getFoulPenalty()}): ${shooterName} · ${foulReason}${switchTurn && nextP ? " → " + nextP.name : ""}`,
-        "danger"
-      );
-    }
+    const activePts = foulMode === "hard" ? pointsHard : pointsEasy;
+    showLiveToast(
+      `${shooterName}: ${foulMode === "hard" ? noteHard : noteEasy}${switchTurn && nextP ? " → " + nextP.name : ""}`,
+      activePts >= 0 ? "warning" : "danger"
+    );
     return;
   }
 
@@ -1321,12 +1543,26 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
   } else {
     const colBall = balls[0];
     const colLabel = BALL_META[colBall]?.label || colBall;
-    snookerState.endgameIdx = Math.min(ENDGAME_ORDER.length, snookerState.endgameIdx + 1);
-    const nextTarget =
-      snookerState.endgameIdx < ENDGAME_ORDER.length
-        ? BALL_META[ENDGAME_ORDER[snookerState.endgameIdx]].label
-        : "Frame abgeraeumt!";
-    showLiveToast(`${shooterName}: ${colLabel} (+${gained}) → ${nextTarget}`, "ok");
+    const wasFinalBlack = snookerState.endgameIdx === ENDGAME_ORDER.length - 1;
+    let isTiedBlack = false;
+    if (wasFinalBlack && players.length > 1) {
+      const scoresNow = computeScores();
+      const vals = players.map((p) => scoresNow.get(p.id) ?? 0);
+      const maxVal = Math.max(...vals);
+      isTiedBlack = vals.filter((v) => v === maxVal).length > 1;
+    }
+    if (isTiedBlack) {
+      snookerState.endgameIdx = ENDGAME_ORDER.length - 1;
+      snookerState.pendingRespots = ["black"];
+      showLiveToast(`Gleichstand nach Schwarz – Schwarz nochmal aufsetzen!`, "warning");
+    } else {
+      snookerState.endgameIdx = Math.min(ENDGAME_ORDER.length, snookerState.endgameIdx + 1);
+      const nextTarget =
+        snookerState.endgameIdx < ENDGAME_ORDER.length
+          ? BALL_META[ENDGAME_ORDER[snookerState.endgameIdx]].label
+          : "🏆 Frame beendet!";
+      showLiveToast(`${shooterName}: ${colLabel} (+${gained}) → ${nextTarget}`, "ok");
+    }
   }
 
   turnHistory.push({
@@ -1908,6 +2144,8 @@ function resetFrame() {
   autoModeReport = null;
   cameraPaused = false;
   lastCelebratedEventId = null;
+  lastCelebratedWinnerKey = null;
+  closeChampionOverlay();
 
   pool8State = defaultPool8State(pool8State.teams);
   snookerState = defaultSnookerState();
@@ -2036,26 +2274,22 @@ function renderGameModeChrome() {
     }
   }
 
-  // Winner Banner (8-Ball OR 2-Player Pyramid >= 8)
+  // Winner Banner & Champion Celebration (Snooker Frame End, 8-Ball & 2-Player Pyramid)
+  const winnerInfo = getCurrentFrameWinnerInfo();
   if (winnerBannerEl) {
-    if (is8Ball && pool8State.winnerTeamIdx !== null) {
-      const wTeam = pool8State.teams[pool8State.winnerTeamIdx];
-      winnerTitleEl.textContent = `🏆 ${wTeam?.name || "Team"} gewinnt das Rack!`;
-      winnerReasonEl.textContent = pool8State.winReason || "";
+    if (winnerInfo) {
+      winnerTitleEl.textContent = winnerInfo.bannerTitle;
+      const parts = [winnerInfo.subtitle, winnerInfo.statsText].filter(Boolean);
+      winnerReasonEl.textContent = parts.join(" · ");
       winnerBannerEl.hidden = false;
-    } else if (gameMode === "pyramid" && players.length === 2) {
-      const scores = computeScores();
-      const winner = players.find((p) => (scores.get(p.id) ?? 0) >= 8);
-      if (winner) {
-        winnerTitleEl.textContent = `🏆 ${winner.name} gewinnt (8 Kugeln)!`;
-        winnerReasonEl.textContent = "Klassisches Pyramide-Rack bei 8 Punkten entschieden.";
-        winnerBannerEl.hidden = false;
-      } else {
-        winnerBannerEl.hidden = true;
-      }
     } else {
       winnerBannerEl.hidden = true;
+      if (championOverlayOpen) closeChampionOverlay();
     }
+  }
+  if (winnerInfo && winnerInfo.key !== lastCelebratedWinnerKey) {
+    lastCelebratedWinnerKey = winnerInfo.key;
+    openChampionOverlay(winnerInfo, { celebrate: true });
   }
 }
 
@@ -2067,16 +2301,18 @@ function renderModeControls() {
   });
 
   if (quickModeToggleBtn) {
-    quickModeToggleBtn.textContent = foulMode === "easy" ? "Easy (-1)" : "Hard (-4)";
+    quickModeToggleBtn.textContent = foulMode === "easy" ? "Easy (-1)" : "Hard (-4..-7)";
     quickModeToggleBtn.dataset.mode = foulMode;
   }
 
   if (foulMode === "easy") {
-    modeHintEl.textContent = "Easy Mode: Jedes Foul (Weiss oder falsche Kugel) zaehlt -1.";
-    foulGuideEl.textContent = "Aktives Foul: -1 Punkt (Easy Mode).";
+    modeHintEl.textContent =
+      "Easy Mode: Gueltige Kugeln zaehlen, jede falsche Kugel gibt -1 (Mehrfach-Foul auf Farbe = -1 je Kugel).";
+    foulGuideEl.textContent = "Aktives Foul: -1 je falsche Kugel (Easy Mode).";
   } else {
-    modeHintEl.textContent = "Hard Mode: Jedes Foul (Weiss oder falsche Kugel) zaehlt -4.";
-    foulGuideEl.textContent = "Aktives Foul: -4 Punkte (Hard Mode).";
+    modeHintEl.textContent =
+      "Hard Mode (Offiziell): 0 Pluspunkte bei Foul, Strafe -4 bis -7 je nach hoechster beteiligter Kugel.";
+    foulGuideEl.textContent = "Aktives Foul: -4 bis -7 offiziell, 0 Pluspunkte (Hard Mode).";
   }
 }
 
@@ -2487,22 +2723,26 @@ function renderEventLog() {
 
       const summaryTxt = formatTurnBallsSummary(turnBalls);
       const foulEv = group.find((e) => e.type === "foul");
-      const noteText = foulEv?.note || group.find((e) => e.note)?.note || "";
+      const modeDetailNote =
+        gameMode === "snooker" && foulEv
+          ? (foulMode === "hard" ? foulEv.noteHard : foulEv.noteEasy) || foulEv.note || ""
+          : foulEv?.note || group.find((e) => e.note)?.note || "";
       const txt = document.createElement("span");
 
       if (primary.gameMode === "8ball") {
-        const extra = noteText ? ` · ${escapeHtml(noteText)}` : hasFoul ? " · Foul (Wechsel)" : "";
+        const extra = modeDetailNote ? ` · ${escapeHtml(modeDetailNote)}` : hasFoul ? " · Foul (Wechsel)" : "";
         txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · ${escapeHtml(summaryTxt)}${extra}`;
       } else {
         const netPts = group.reduce((acc, e) => acc + getEventPoints(e), 0);
         const netStr = netPts > 0 ? `+${netPts}` : String(netPts);
         const netCls = netPts > 0 ? "is-pos" : netPts < 0 ? "is-neg" : "is-zero";
-        const foulTag = hasFoul
-          ? ` <span class="log-foul-note">(${escapeHtml(noteText || "Foul")})</span>`
-          : "";
-        txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · ${escapeHtml(summaryTxt)} <span class="log-delta-pill ${netCls}">${netStr}</span>${foulTag}`;
+        const shortFoul = hasFoul && !modeDetailNote ? ` <span class="log-foul-note">(Foul)</span>` : "";
+        txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · ${escapeHtml(summaryTxt)} <span class="log-delta-pill ${netCls}">${netStr}</span>${shortFoul}`;
       }
       left.append(txt);
+      if (modeDetailNote && primary.gameMode !== "8ball") {
+        item.dataset.detailNote = modeDetailNote;
+      }
     } else {
       const txt = document.createElement("span");
       txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · Fehlstoss <span class="log-foul-note">(0 Kugeln · Wechsel)</span>`;
@@ -2554,7 +2794,14 @@ function renderEventLog() {
     if (group.some((e) => e.source === "camera")) parts.push("CAM");
     metaRow.textContent = parts.join(" · ");
 
-    item.append(topRow, metaRow);
+    item.append(topRow);
+    if (item.dataset.detailNote) {
+      const detailEl = document.createElement("div");
+      detailEl.className = "log-item-detail";
+      detailEl.textContent = item.dataset.detailNote;
+      item.append(detailEl);
+    }
+    item.append(metaRow);
 
     if (singleEditable && editingEventId === primary.id && primary.gameMode !== "8ball") {
       const ev = primary;
@@ -2674,7 +2921,12 @@ function maybeCelebrateNewEvent() {
       targetCard.classList.add("is-event-pulse");
       const delta = document.createElement("span");
       delta.className = "floating-delta is-foul";
-      delta.textContent = is8Ball ? "FOUL!" : `FOUL ${getFoulPenalty()}`;
+      const foulPts = getEventPoints(latest);
+      delta.textContent = is8Ball
+        ? "FOUL!"
+        : foulPts >= 0
+          ? `${foulPts > 0 ? "+" : ""}${foulPts} (Foul)`
+          : `FOUL ${foulPts}`;
       targetCard.append(delta);
       setTimeout(() => delta.remove(), 1450);
     }
@@ -3236,7 +3488,15 @@ snookerTargetPillEl?.addEventListener("click", () => {
   }
 });
 
+winnerReplayBtn?.addEventListener("click", () => {
+  const info = getCurrentFrameWinnerInfo();
+  if (info) openChampionOverlay(info, { celebrate: true });
+});
 winnerNextBtn?.addEventListener("click", resetFrame);
+championNewGameBtn?.addEventListener("click", resetFrame);
+championCloseEls.forEach((el) => {
+  el.addEventListener("click", closeChampionOverlay);
+});
 
 pool8SeriesScoreEl?.addEventListener("click", () => {
   if (isViewerMode || gameMode !== "8ball") return;
@@ -3324,7 +3584,10 @@ document.addEventListener("fullscreenchange", () => {
   }
 });
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && camFullscreenOpen) closeCamFullscreen();
+  if (ev.key === "Escape") {
+    if (camFullscreenOpen) closeCamFullscreen();
+    if (championOverlayOpen) closeChampionOverlay();
+  }
 });
 
 previewAutoDetectBtn?.addEventListener("click", async () => {

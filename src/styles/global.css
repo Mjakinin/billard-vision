@@ -2380,6 +2380,7 @@ body.is-viewer-mode .set-turn-chip,
 body.is-viewer-mode .pool8-manual-actions,
 body.is-viewer-mode [data-respot-dismiss],
 body.is-viewer-mode [data-winner-next],
+body.is-viewer-mode [data-champion-new-game],
 body.is-viewer-mode [data-review-resume],
 body.is-viewer-mode [data-preview-autodetect],
 body.is-viewer-mode .log-item-actions {
@@ -2598,4 +2599,244 @@ body.is-viewer-mode .pool8-ball-chip {
   color: rgba(226, 238, 232, 0.72);
   font-size: 0.82rem;
   font-weight: 500;
+}
+
+.log-item-detail {
+  margin-top: 4px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border-left: 2px solid rgba(255, 198, 92, 0.55);
+  color: rgba(232, 244, 238, 0.88);
+  font-size: 0.78rem;
+  line-height: 1.38;
+}
+
+.log-item.is-foul .log-item-detail {
+  background: rgba(255, 86, 106, 0.1);
+  border-left-color: rgba(255, 114, 130, 0.72);
+  color: #ffdce0;
+}
+
+.winner-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.winner-replay-btn {
+  border: 1px solid rgba(255, 224, 122, 0.55);
+  border-radius: 8px;
+  background: rgba(255, 214, 92, 0.16);
+  color: #fff3c4;
+  padding: 9px 13px;
+  font-weight: 800;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.winner-replay-btn:hover {
+  background: rgba(255, 214, 92, 0.28);
+}
+
+/* ---------- Broadcast Champion Celebration Overlay (Snooker / 8-Ball / Pyramide) ---------- */
+
+.champion-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  animation: championFadeIn 0.36s ease forwards;
+}
+
+.champion-overlay[hidden] {
+  display: none;
+}
+
+.champion-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 35%, rgba(16, 48, 34, 0.72), rgba(3, 9, 7, 0.88));
+  backdrop-filter: blur(8px);
+}
+
+.champion-card {
+  position: relative;
+  z-index: 1;
+  width: min(540px, 100%);
+  padding: 34px 28px 28px;
+  border-radius: 22px;
+  border: 2px solid rgba(255, 214, 92, 0.78);
+  background: linear-gradient(160deg, rgba(14, 44, 31, 0.96) 0%, rgba(7, 22, 16, 0.98) 65%, rgba(28, 24, 10, 0.96) 100%);
+  box-shadow:
+    0 28px 80px rgba(0, 0, 0, 0.65),
+    0 0 60px rgba(255, 206, 72, 0.26),
+    inset 0 1px 0 rgba(255, 242, 186, 0.35);
+  text-align: center;
+  overflow: hidden;
+  animation: championCardPop 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.champion-spotlight {
+  position: absolute;
+  top: -70px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 320px;
+  height: 200px;
+  background: radial-gradient(circle, rgba(255, 214, 86, 0.36) 0%, rgba(49, 210, 124, 0.14) 48%, transparent 74%);
+  pointer-events: none;
+}
+
+.champion-trophy {
+  position: relative;
+  font-size: 4.2rem;
+  line-height: 1;
+  margin-bottom: 10px;
+  filter: drop-shadow(0 8px 22px rgba(255, 204, 62, 0.55));
+  animation: trophyFloat 2.4s ease-in-out infinite;
+}
+
+.champion-eyebrow {
+  position: relative;
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #ffd86b;
+}
+
+.champion-name {
+  position: relative;
+  margin: 0 0 8px;
+  font-size: clamp(2rem, 5vw, 2.8rem);
+  font-weight: 950;
+  line-height: 1.08;
+  background: linear-gradient(135deg, #ffffff 0%, #fff4c4 52%, #ffd452 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.champion-subtitle {
+  position: relative;
+  margin: 0 0 18px;
+  color: #cbe6d8;
+  font-size: 0.98rem;
+  line-height: 1.45;
+}
+
+.champion-podium {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.champion-podium-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(202, 232, 218, 0.14);
+  color: #e6f5ed;
+  font-weight: 800;
+}
+
+.champion-podium-row.is-first {
+  background: linear-gradient(135deg, rgba(255, 214, 86, 0.2), rgba(49, 210, 124, 0.16));
+  border-color: rgba(255, 214, 86, 0.58);
+  color: #fff8dc;
+}
+
+.champion-podium-score {
+  font-size: 1.25rem;
+  font-weight: 950;
+  font-variant-numeric: tabular-nums;
+  color: #7bf0b2;
+}
+
+.champion-podium-row.is-first .champion-podium-score {
+  color: #ffe078;
+}
+
+.champion-stats {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 162, 54, 0.16);
+  border: 1px solid rgba(255, 186, 86, 0.45);
+  color: #ffe0a8;
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.champion-stats[hidden] {
+  display: none;
+}
+
+.champion-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.champion-btn {
+  border-radius: 10px;
+  padding: 11px 20px;
+  font-size: 0.94rem;
+  font-weight: 900;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.champion-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.champion-btn.is-primary {
+  border: 0;
+  background: linear-gradient(135deg, #ffd452, #e5a922);
+  color: #12180e;
+  box-shadow: 0 8px 22px rgba(245, 192, 56, 0.34);
+}
+
+.champion-btn.is-ghost {
+  border: 1px solid rgba(202, 232, 218, 0.32);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6f5ed;
+}
+
+@keyframes championFadeIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes championCardPop {
+  0% { opacity: 0; transform: scale(0.84) translateY(20px); }
+  62% { opacity: 1; transform: scale(1.03) translateY(-3px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes trophyFloat {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-7px) rotate(2deg); }
 }
