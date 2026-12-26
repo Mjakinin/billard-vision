@@ -2237,17 +2237,25 @@ function renderGameModeChrome() {
     }
   }
 
-  // Helpful Respot Reminder for White cue ball (Snooker & 8-Ball) and colored balls (Snooker)
+  // Helpful Respot Reminder for White cue ball (Snooker & 8-Ball), colored balls (Snooker), and Pyramid fouls
   if (respotBannerEl) {
+    const isPyramid = gameMode === "pyramid";
     const pendingList = [
       ...new Set([
         ...(Array.isArray(lockedRack?.pending) ? lockedRack.pending : []),
         ...(isSnooker && Array.isArray(snookerState.pendingRespots) ? snookerState.pendingRespots : []),
       ]),
-    ].filter((b) => (isSnooker ? true : b === "white"));
+    ].filter((b) => (isSnooker || isPyramid ? true : b === "white"));
 
     if (pendingList.length > 0) {
-      const labelFor = (b) => (b === "white" ? "Weisse" : BALL_META[b]?.label || b);
+      const labelFor = (b) =>
+        b === "white"
+          ? "Weisse"
+          : b === "pyramid_white"
+            ? "1 weisse Kugel"
+            : b === "pyramid_cue"
+              ? "Spielball (Gelb)"
+              : BALL_META[b]?.label || b;
       const names = pendingList.map(labelFor).join(" & ");
       const onlyWhite = pendingList.length === 1 && pendingList[0] === "white";
       respotTextEl.replaceChildren();
@@ -2258,7 +2266,9 @@ function renderGameModeChrome() {
         respotTextEl.append(createMiniBallEl(b, { large: true }));
       });
       const txt = document.createElement("span");
-      if (onlyWhite) {
+      if (isPyramid) {
+        txt.textContent = `Foul (kein Kontakt) – Bitte ${names} wieder auf den Tisch legen!`;
+      } else if (onlyWhite) {
         txt.textContent = is8Ball
           ? "Bitte Weisse wieder auf den Tisch legen (Ball in Hand)!"
           : "Bitte Weisse wieder auf den Tisch legen!";
