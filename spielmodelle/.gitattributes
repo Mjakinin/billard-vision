@@ -1,3 +1,0 @@
-*.xml -diff -text
-*.bin binary
-*.npz binary
