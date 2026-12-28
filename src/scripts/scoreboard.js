@@ -545,6 +545,9 @@ let lockedRack = null;
 let serverReview = "";
 let autoModeReport = null;
 let soundEnabled = true;
+let readySound = true;
+let awaitingReady = false;
+const readySoundBtn = document.querySelector("[data-ready-sound]");
 let audioCtx = null;
 let lastCelebratedEventId = null;
 let lastCelebratedWinnerKey = null;
@@ -874,6 +877,9 @@ function closeChampionOverlay() {
 
 function renderSoundButton() {
   if (!soundToggleBtn) return;
+  readySoundBtn.classList.toggle("is-muted", !readySound || !soundEnabled);
+  readySoundBtn.setAttribute("aria-pressed", String(readySound));
+  readySoundBtn.textContent = readySound ? "Frei-Ton an" : "Frei-Ton aus";
   soundToggleBtn.classList.toggle("is-muted", !soundEnabled);
   soundToggleBtn.setAttribute("aria-pressed", String(soundEnabled));
   soundToggleBtn.textContent = soundEnabled ? "🔊 Ton" : "🔇 Stumm";
@@ -1151,7 +1157,7 @@ function saveState() {
         sidebarCollapsed,
         previewOpen,
         previewView,
-        soundEnabled,
+        soundEnabled, readySound,
         userExplicitlyDisconnected,
         visionUrl: visionUrlInput ? visionUrlInput.value : getDefaultVisionWsUrl(),
       })
@@ -1191,6 +1197,7 @@ function loadState() {
     if (typeof saved.sidebarCollapsed === "boolean") sidebarCollapsed = saved.sidebarCollapsed;
     if (typeof saved.previewOpen === "boolean") previewOpen = saved.previewOpen;
     if (saved.previewView === "warped" || saved.previewView === "raw") previewView = saved.previewView;
+    if (typeof saved.readySound === "boolean") readySound = saved.readySound;
     if (typeof saved.soundEnabled === "boolean") soundEnabled = saved.soundEnabled;
     lastCelebratedEventId = events[0]?.id ?? null;
     const savedWinner = getCurrentFrameWinnerInfo();
@@ -3276,6 +3283,7 @@ if (typeof window !== "undefined") {
 
 let signalTimer;
 function clearPlaySignal() {
+  awaitingReady = false;
   clearTimeout(signalTimer);
   playSignalEl.hidden = true;
 }
@@ -3285,6 +3293,14 @@ function showPlaySignal(signal, message) {
   if (!socketConnected || !cameraEnabled || (isViewerMode && !viewerMatchLive)) return clearPlaySignal();
   if (!["stop", "wait", "hold", "go"].includes(signal)) return;
   if (signal === "go") {
+    if (awaitingReady && readySound) {
+      const ctx = ensureAudioContext();
+      if (ctx) {
+        playTone(ctx, 660, 0, .11, { gain: .09 });
+        playTone(ctx, 880, .10, .15, { gain: .09 });
+      }
+    }
+    awaitingReady = false;
     const player = activePlayerNameEl.textContent.trim();
     message = player && player !== "—" ? `Frei · ${player}` : "Frei";
   }
@@ -3293,6 +3309,7 @@ function showPlaySignal(signal, message) {
   playSignalEl.hidden = false;
   signalTimer = setTimeout(() => {
     playSignalEl.dataset.signal = "stop";
+    awaitingReady = false;
     playSignalText.textContent = "Kein aktuelles Kamerabild";
   }, 2200);
 }
@@ -3380,6 +3397,7 @@ function handleVisionEvent(msg) {
   }
   if (msg.type === "shot_ended" || msg.type === "shot_cancelled") {
     shotIndicatorEl.hidden = true;
+    awaitingReady = msg.type === "shot_ended";
     if (msg.requires_review) {
       cameraNotes.unshift(new Date().toLocaleTimeString("de-DE") + " · " + msg.message);
       cameraNotes.length = Math.min(cameraNotes.length, 3);
@@ -3696,6 +3714,11 @@ modeButtons.forEach((btn) => {
 });
 
 pauseCameraBtn?.addEventListener("click", toggleCameraPause);
+readySoundBtn.addEventListener("click", () => {
+  readySound = !readySound;
+  saveState();
+  renderSoundButton();
+});
 soundToggleBtn?.addEventListener("click", () => {
   soundEnabled = !soundEnabled;
   saveState();
