@@ -3,7 +3,7 @@ from collections import Counter
 from copy import deepcopy
 
 from app.game.rules import COLOURS, apply_shot, start_rack, undo
-from app.models import GAME_INVENTORIES, VisionEvent
+from app.models import BALL_LABELS_DE, GAME_INVENTORIES, VisionEvent
 
 
 def _playable_start_rack(mode: str, counts: dict) -> bool:
@@ -34,6 +34,72 @@ class GameSession:
         pipeline.session = self
         self.tracker.external_rules = True
         self.review = ""
+        self.missing = set()
+        self._visibility_since = {}
+        self._visibility_rack = None
+
+    def play_signal(self, health, counts):
+        """One instruction per completed camera frame, after rules and respots."""
+        tr, rack = self.tracker, self.rack
+        if self.review:
+            return "hold", "Stoß prüfen"
+        if self.pipe.paused:
+            return "hold", "Pause"
+        if health.obstructed or health.level == "error":
+            return "stop", "Kamerabild prüfen" if health.level == "error" else "Tisch freihalten"
+        if health.hand_detected or tr._occluded_idle:
+            return "stop", "Tisch freihalten"
+        if tr.state == "SHOT_IN_PROGRESS":
+            return "stop", "Kugeln ausrollen lassen"
+        if tr.state == "SETTLING" or tr._idle_drop_confirm:
+            return "wait", "Stoß wird geprüft"
+        if not rack or not tr.assigner.locked:
+            return "wait", "Aufstellung prüfen"
+        state = self.store.state
+        if ((rack["mode"] == "snooker" and state["snookerState"]["endgameIdx"] >= 6)
+                or (rack["mode"] == "8ball" and state["pool8State"]["winnerTeamIdx"] is not None)):
+            return "hold", "Spiel beendet"
+        pending = tr._pending_respots | self.missing
+        if pending:
+            names = ", ".join(BALL_LABELS_DE.get(c, c) for c in sorted(pending))
+            return "hold", f"{names} zurücklegen"
+        if rack["mode"] != "pyramid" and (not counts.get("white") or tr._cue_handled):
+            return "wait", "Weiße prüfen"
+        if tr._respot_cooldown:
+            return "wait", "Einsetzen prüfen"
+        if tr._post_shot_cooldown:
+            return "wait", "Wertung abschließen"
+        if not tr._baseline_ready or self.pipe._stable_rack < 4:
+            return "wait", "Kugelpositionen prüfen"
+        if Counter(counts) != Counter(rack["remaining"]):
+            return "hold", "Kugeln prüfen"
+        return "go", "Frei"
+
+    def check_visibility(self, counts, clean, now):
+        """Transient reminders only. Camera misses never change scores or inventory."""
+        rack = self.rack
+        active = (rack and self.pipe.camera_enabled and self.pipe.source.mode == "stream"
+                  and rack["mode"] == "snooker" and self.store.state["snookerState"]["endgameIdx"] < 6)
+        rack_id = rack["id"] if active else None
+        before = self.missing.copy()
+        if rack_id != self._visibility_rack:
+            self._visibility_rack = rack_id
+            self.missing.clear()
+            self._visibility_since.clear()
+        if active:
+            expected = {c for c in COLOURS if rack["remaining"].get(c)}
+            self.missing.intersection_update(expected)
+            for c in COLOURS:
+                absent = not counts.get(c)
+                if not clean or c not in expected or absent == (c in self.missing):
+                    self._visibility_since.pop(c, None)
+                    continue
+                start = self._visibility_since.setdefault(c, now)
+                if now - start >= (1.5 if absent else .3):
+                    self.missing.symmetric_difference_update({c})
+                    self._visibility_since.pop(c, None)
+        if before != self.missing:
+            self.notify()
 
     @property
     def rack(self):
@@ -161,7 +227,12 @@ class GameSession:
             expected = Counter({k: v for k, v in expected.items() if v > 0})
             visible = Counter({k: v for k, v in visible.items() if v > 0})
             if expected != visible:
-                raise ValueError("Bestand unklar – Tisch prüfen, dann manuell werten oder fortsetzen")
+                differences = []
+                for label, delta in (("Fehlt", expected - visible), ("Zu viel", visible - expected)):
+                    if delta:
+                        names = ", ".join(f"{n}× {BALL_LABELS_DE.get(c, c)}" for c, n in delta.items())
+                        differences.append(f"{label} {names}")
+                raise ValueError(" · ".join(differences) + " – Stoß prüfen")
         new, decision = apply_shot(state, shot_id, items, source=source, shooter=shooter,
                                    before=tr._shot_start_positions if camera else None, after=after)
         if camera and tr.require_cue:
@@ -183,9 +254,6 @@ class GameSession:
             return []
         for e in events:
             if e.requires_review:
-                self.review = e.message
-                self.pipe.set_paused(True)
-                self.notify()
                 return [e]
             if e.type == "ball_respotted" and self.rack:
                 pending = self.rack.get("pending", [])
@@ -203,13 +271,30 @@ class GameSession:
         if not end:
             return events
         pots = [e for e in events if e.type == "ball_potted"]
+        # Reconcile tentative disappearances with the final table before scoring.
+        # Only discard surplus events when the entire pre-shot rack was accounted for.
+        tr = self.tracker
+        if pots and tr.require_cue and self.rack and tr.game_mode in ("snooker", "8ball"):
+            before = Counter(c for c, _, _ in tr._shot_start_positions)
+            after = Counter(c for c, _, _ in tr._current_positions())
+            missing = before - after
+            proposed = Counter(e.ball for e in pots)
+            if (before == Counter(self.rack["remaining"]) and not (after - before)
+                    and not (missing - proposed) and proposed != missing):
+                kept = []
+                for e in events:
+                    if e.type == "ball_potted":
+                        if not missing[e.ball]:
+                            continue
+                        missing[e.ball] -= 1
+                    kept.append(e)
+                events = kept
+                pots = [e for e in events if e.type == "ball_potted"]
+                end.potted_count = len(pots)
         try:
             decision = self.score(end.shot_id, [e.model_dump() for e in pots], "camera")
         except ValueError as exc:
-            self.review = str(exc)
-            self.pipe.set_paused(True)
-            self.notify()
-            return [VisionEvent(type="shot_cancelled", shot_id=end.shot_id, message=self.review, requires_review=True)]
+            return [VisionEvent(type="shot_cancelled", shot_id=end.shot_id, message=str(exc), requires_review=True)]
         end.switch_turn = decision.switch
         end.foul_occurred = bool(decision.foul)
         if self.rack["mode"] == "snooker":

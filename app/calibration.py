@@ -28,6 +28,14 @@ def bgr_to_lab_proto(bgr: Tuple[int, int, int]) -> ColorPrototype:
     return ColorPrototype(l=float(lab[0]), a=float(lab[1]), b=float(lab[2]))
 
 
+def label_pockets(zones: List[PocketZone], boxes: List[dict]) -> List[PocketZone]:
+    """Reuse the recorded geometry for frames captured with a different camera setup."""
+    return [
+        zone.model_copy(update={"x": b["x"], "y": b["y"], "radius": b["r"]})
+        for zone, b in zip(zones, boxes)
+    ]
+
+
 def default_pockets(
     width: int = WARPED_W, height: int = WARPED_H, margin: int = MARGIN
 ) -> List[PocketZone]:
@@ -566,26 +574,22 @@ class TableCalibrator:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         best_area = max((cv2.contourArea(c) for c in contours), default=0.0)
 
-        # Fallback pass: matte / darker-exposure living-room green cloth (S=16..145, V down to 22 in shaded ends!)
-        # Uses CIE-Lab greenness (a <= 124) + Hue [36..98] to cleanly reject dark UI bars, wood rails, floor & skin!
-        if best_area / float(h * w) < 0.08:
-            lab_full = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
-            matte_hsv = cv2.inRange(
-                hsv,
-                np.array([36, 16, 22], dtype=np.uint8),
-                np.array([98, 145, 235], dtype=np.uint8),
-            )
-            matte_lab = (lab_full[:, :, 1] <= 124).astype(np.uint8) * 255
-            matte_mask = cv2.bitwise_and(matte_hsv, matte_lab)
-            matte_mask = cv2.morphologyEx(matte_mask, cv2.MORPH_CLOSE, kernel_close)
+        # Dark home tables can be almost neutral under automatic white balance.
+        # Look for the full cloth even if a small, more saturated patch was found.
+        if best_area < 0.30 * h * w:
+            blue, green, red = cv2.split(cv2.GaussianBlur(frame, (13, 13), 0).astype(np.int16))
+            matte = ((green >= red - 3) & (green >= blue - 5) & (green > 21) & (green < 236))
+            matte_mask = cv2.morphologyEx(matte.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel_close)
             matte_mask = cv2.morphologyEx(matte_mask, cv2.MORPH_OPEN, kernel_open)
-            matte_contours, _ = cv2.findContours(
-                matte_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-            )
-            matte_area = max((cv2.contourArea(c) for c in matte_contours), default=0.0)
-            if matte_area > best_area:
-                mask = matte_mask
-                contours = matte_contours
+            candidates, _ = cv2.findContours(matte_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if candidates:
+                cloth = max(candidates, key=cv2.contourArea)
+                area = cv2.contourArea(cloth)
+                (_, _), (cw, ch), _ = cv2.minAreaRect(cloth)
+                aspect = max(cw, ch) / max(1., min(cw, ch))
+                if (area > max(best_area, .3 * h * w) and 1.45 <= aspect <= 2.6
+                        and area > .75 * cw * ch and np.median((green - red)[matte]) > 0):
+                    mask, contours = matte_mask, [cloth]
         if not contours:
             return AutoDetectReport(
                 success=False,
@@ -600,7 +604,7 @@ class TableCalibrator:
         largest = max(contours, key=cv2.contourArea)
         area = cv2.contourArea(largest)
         area_ratio = area / float(h * w)
-        if area_ratio < 0.08:
+        if area_ratio < 0.15:
             return AutoDetectReport(
                 success=False,
                 status="error",

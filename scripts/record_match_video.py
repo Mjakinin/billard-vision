@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import signal
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -30,6 +31,7 @@ def main() -> None:
     parser.add_argument("--fps", type=float, default=10.0)
     parser.add_argument("--max-minutes", type=float, default=12.0)
     parser.add_argument("--out", default="")
+    parser.add_argument("--photos", action="store_true", help="Run the YOLO photo sampler alongside the recording")
     args = parser.parse_args()
 
     signal.signal(signal.SIGINT, _handle_sig)
@@ -50,8 +52,14 @@ def main() -> None:
     t_start = time.perf_counter()
 
     print(f"Recording clean live match MP4 -> {out_path} ({args.fps:.0f} FPS, max {args.max_minutes:.0f} min)...", flush=True)
+    sampler = None
+    stop = threading.Event()
+    if args.photos:
+        from auto_capture_yolo_frames import sample_frames
+        sampler = threading.Thread(target=sample_frames, args=(args.url, args.max_minutes, stop), daemon=True)
+        sampler.start()
     try:
-        while not _stop and frames < max_frames:
+        while not _stop and frames < max_frames and time.perf_counter() - t_start < 60 * args.max_minutes:
             t0 = time.perf_counter()
             try:
                 data = urllib.request.urlopen(
@@ -80,8 +88,11 @@ def main() -> None:
             if dt < period:
                 time.sleep(period - dt)
     finally:
+        stop.set()
         if writer is not None:
             writer.release()
+        if sampler:
+            sampler.join(timeout=6)
         print(f"Finished recording {frames} frames to {out_path}", flush=True)
 
 

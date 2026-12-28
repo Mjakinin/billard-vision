@@ -20,18 +20,20 @@ import argparse
 import json
 import math
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Tuple
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 DATA_DIR = ROOT / "data" / "yolo_snooker"
 META_PATH = DATA_DIR / "meta.json"
 STATUS_PATH = DATA_DIR / "train_status.json"
 EXPORT_DIR = DATA_DIR / "yolo_export"
 POCKET_BOOT_DIR = DATA_DIR / "yolo_pocket_boot"
 MODELS_DIR = ROOT / "models"
-OUT_WEIGHTS = MODELS_DIR / "yolo_maxim_snooker.pt"
+
 
 BALL_CLASSES = {"white", "red", "yellow", "green", "brown", "blue", "pink", "black"}
 POCKET_CLASS = "pocket"
@@ -46,7 +48,9 @@ def _write_status(state: str, message: str, progress: float = 0.0, **extra) -> N
         **extra,
     }
     STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    STATUS_PATH.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp = STATUS_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(STATUS_PATH)
 
 
 def _split_sessions(items: List[tuple[str, dict]]) -> Tuple[List[tuple[str, dict]], List[tuple[str, dict]]]:
@@ -73,12 +77,39 @@ def _count_pockets(item: dict) -> int:
     return sum(1 for b in item.get("boxes", []) if str(b.get("cls", "")).lower() == POCKET_CLASS)
 
 
+def _augment_edges(items):
+    """One reproducible exposure/contrast variant per difficult training view."""
+    import cv2
+    import numpy as np
+    from app.snooker_edges import dark_edge_example
+
+    rng = np.random.default_rng(42)
+    count = 0
+    for key, item in items:
+        if not dark_edge_example(item["boxes"], item.get("width", 1000), item.get("height", 520)):
+            continue
+        images = EXPORT_DIR / "images/train"
+        labels = EXPORT_DIR / "labels/train"
+        frame = cv2.imread(str(images / f"{key}.jpg"))
+        # Preserve geometry and hues. Vary contrast about the dark cloth level.
+        contrast = rng.uniform(.87, 1.17)
+        lut = (np.arange(256) - 48) * contrast + 48 + rng.uniform(-6, 8)
+        variant = cv2.LUT(frame, lut.clip(0, 255).astype(np.uint8))
+        if not cv2.imwrite(str(images / f"{key}_edge.jpg"), variant):
+            raise OSError(f"Could not export {key}")
+        shutil.copyfile(labels / f"{key}.txt", labels / f"{key}_edge.txt")
+        count += 1
+    return count
+
+
 def build_yolo_dataset() -> tuple[Path, int, int, bool]:
     if not META_PATH.exists():
         raise RuntimeError("Noch keine gelabelten Bilder gefunden.")
     meta: Dict[str, dict] = json.loads(META_PATH.read_text(encoding="utf-8"))
     holdout_path = ROOT / "scripts" / "holdout.json"
     holdout = set(json.loads(holdout_path.read_text())) if holdout_path.exists() else set()
+    numbers = json.loads((DATA_DIR / "frame_numbers.json").read_text())
+    holdout.update(k for k, n in numbers.items() if 59 <= n <= 69 or 212 <= n <= 251)
     verified = [
         (item_id, item)
         for item_id, item in meta.items()
@@ -90,9 +121,7 @@ def build_yolo_dataset() -> tuple[Path, int, int, bool]:
         )
 
     with_pockets = [(k, v) for k, v in verified if _count_pockets(v) >= 6]
-    # Enable 2-class mode if at least 70% of verified images have all 6 pockets labeled
-    # (or if >= 12 images have pockets and user explicitly labeled pockets on most images).
-    # If only a partial subset has pockets, warn cleanly so we never train pocket class on unlabeled negatives!
+    # Use only fully annotated tables for the pocket model (12+ frames and ~85% coverage).
     use_pockets = len(with_pockets) >= 12 and len(with_pockets) >= int(len(verified) * 0.85)
     dataset_items = with_pockets if use_pockets else verified
 
@@ -148,7 +177,7 @@ def build_yolo_dataset() -> tuple[Path, int, int, bool]:
         yaml_lines.append("  1: pocket")
     yaml_path = EXPORT_DIR / "dataset.yaml"
     yaml_path.write_text("\n".join(yaml_lines) + "\n", encoding="utf-8")
-    return yaml_path, len(train_items), len(val_items), use_pockets
+    return yaml_path, len(train_items) + _augment_edges(train_items), len(val_items), use_pockets
 
 
 def auto_fill_pockets(epochs: int = 35, imgsz: int = 1024) -> int:
@@ -328,6 +357,7 @@ def main() -> None:
     parser.add_argument("--imgsz", type=int, default=1024)
     parser.add_argument("--batch", type=int, default=8)
     parser.add_argument("--auto-fill-pockets", action="store_true")
+    parser.add_argument("--candidate", type=Path)
     args = parser.parse_args()
 
     try:
@@ -365,7 +395,7 @@ def main() -> None:
         def _on_epoch_end(trainer) -> None:
             ep = int(getattr(trainer, "epoch", 0)) + 1
             tot = int(getattr(trainer, "epochs", args.epochs))
-            pct = 10.0 + 85.0 * (ep / max(1, tot))
+            pct = 10.0 + 70.0 * (ep / max(1, tot))
             metrics = getattr(trainer, "metrics", {}) or {}
             map50 = metrics.get("metrics/mAP50(B)", 0.0)
             _write_status(
@@ -388,7 +418,7 @@ def main() -> None:
             device=device,
             project=str(DATA_DIR / "runs"),
             name="snooker_maxim",
-            exist_ok=True,
+            exist_ok=False,
             pretrained=True,
             patience=28,
             workers=0,
@@ -412,29 +442,13 @@ def main() -> None:
         if not best_pt.exists():
             raise RuntimeError("Training beendet, aber keine best.pt gefunden.")
 
-        MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(best_pt, OUT_WEIGHTS)
-
-        map50_final = 0.0
-        try:
-            map50_final = float(results.results_dict.get("metrics/mAP50(B)", 0.0))
-        except Exception:
-            pass
-
-        _write_status(
-            "done",
-            f"Fertig! {mode_tag} gespeichert (mAP50: {map50_final*100:.1f}%) & live aktiv!",
-            100.0,
-            map50=round(float(map50_final), 4),
-            weights=str(OUT_WEIGHTS),
-            device=dev_name,
-            n_train=n_train,
-            n_val=n_val,
-            has_pockets=use_pockets,
-        )
-        print(f"SUCCESS: {OUT_WEIGHTS} ({mode_tag}, mAP50={map50_final*100:.1f}%)")
+        if args.candidate:
+            shutil.copy2(best_pt, args.candidate)
+        else:
+            _write_status("done", f"YOLO-Kandidat gespeichert unter {best_pt}", 100.)
     except Exception as exc:
-        _write_status("error", f"Fehler: {exc}", 0.0)
+        if not args.candidate:
+            _write_status("error", f"Fehler: {exc}", 0.0)
         raise
 
 

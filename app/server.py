@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import threading
+from collections import deque
 from copy import deepcopy
 from app.game.session import GameSession
 from app.models import new_id
@@ -18,12 +19,13 @@ from pydantic import BaseModel
 
 from app.models import BallColor, DetectorBackend, GameMode, GameModeSelection, PocketId, Point2D, VisionEvent
 from app.pipeline import VisionPipeline
+from app import photo_sampling as sampling
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("VISION_DATA_DIR", BASE_DIR / "data"))
 UPLOAD_DIR = DATA_DIR / "uploads"
 SOURCE_CONFIG_PATH = DATA_DIR / "source_config.json"
-DEFAULT_CAMERA_URL = "http://192.168.0.83:8080/mjpeg"
+DEFAULT_CAMERA_URL = "http://127.0.0.1:8090/video"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
@@ -242,10 +244,19 @@ async def _on_admin_disconnected() -> None:
 
 
 def match_message(**extra):
+    state = match_store.state
+    rack = state.get("rack")
+    if rack and rack["mode"] == "snooker" and pipeline.camera_enabled and pipeline.source.mode == "stream":
+        # Send a display-only copy. Keep the durable rules independent of visibility.
+        pending = set(rack.get("pending", [])) | set(rack.get("offTable", []))
+        if session._visibility_rack == rack.get("id"):
+            pending.update(session.missing)
+        pending = sorted(c for c in pending if rack["remaining"].get(c))
+        state = {**state, "rack": {**rack, "pending": pending}}
     return dict(
         type="match_state",
         version=match_store.version,
-        state=match_store.state,
+        state=state,
         server_rules=True,
         review=session.review if "session" in globals() else "",
         game_mode_report=pipeline.game_mode_report.model_dump(),
@@ -306,14 +317,32 @@ def connect_camera(url):
 
 
 def _auto_connect_saved_camera() -> None:
-    cfg = load_source_config()
-    if cfg["default_mode"] == "stream" and cfg["stream_url"]:
-        try:
-            with pipeline.frame_lock:
-                connect_camera(cfg["stream_url"])
-        except Exception as exc:
-            pipeline.source.last_error = f"Kamera nicht verfügbar ({exc})"
+    """Verbindet beim Start mit der gespeicherten Kamera und versucht es bis zu 10 Min. alle 5 s erneut (BillardCam)."""
+    import time as _time
 
+    deadline = _time.monotonic() + 600
+    while _time.monotonic() < deadline:
+        cfg = load_source_config()
+        if cfg["default_mode"] != "stream" or not pipeline.camera_enabled:
+            return
+        if pipeline.source.mode == "stream" and not pipeline.source.last_error:
+            return
+        candidates = [cfg["stream_url"]]
+        for alt in ("http://127.0.0.1:8090/video", DEFAULT_CAMERA_URL):
+            if alt not in candidates:
+                candidates.append(alt)
+        for url in candidates:
+            if not url:
+                continue
+            try:
+                with pipeline.frame_lock:
+                    connect_camera(url)
+                if url != cfg["stream_url"]:
+                    save_source_config(stream_url=url, default_mode="stream")
+                return
+            except Exception as exc:
+                pipeline.source.last_error = f"Kamera nicht verfügbar ({exc})"
+        _time.sleep(5)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -578,6 +607,20 @@ class YoloSaveRequest(BaseModel):
     verified: bool = True
 
 
+def _frame_numbers(ids) -> dict[str, int]:
+    """Append-only registry under _yolo_label_lock. Never reuse a deleted number."""
+    path = YOLO_SNOOKER_DIR / "frame_numbers.json"
+    numbers = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    new_ids = sorted(set(ids) - numbers.keys())
+    if new_ids:
+        for number, item_id in enumerate(new_ids, start=max(numbers.values(), default=0) + 1):
+            numbers[item_id] = number
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(numbers, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    return numbers
+
+
 def _load_yolo_meta() -> dict:
     if not YOLO_SNOOKER_META.exists():
         return {}
@@ -586,9 +629,9 @@ def _load_yolo_meta() -> dict:
 
 def _save_yolo_meta(meta: dict) -> None:
     YOLO_SNOOKER_DIR.mkdir(parents=True, exist_ok=True)
-    YOLO_SNOOKER_META.write_text(
-        json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    tmp = YOLO_SNOOKER_META.with_suffix(".tmp")
+    tmp.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(YOLO_SNOOKER_META)
 
 
 def _read_yolo_train_status() -> dict:
@@ -620,6 +663,7 @@ async def yolo_label_items():
     with _yolo_label_lock:
         meta = _load_yolo_meta()
         items = []
+        numbers = _frame_numbers(meta)
         for item_id, item in sorted(meta.items()):
             img_file = YOLO_SNOOKER_DIR / "images" / f"{item_id}.jpg"
             if not img_file.exists():
@@ -627,6 +671,7 @@ async def yolo_label_items():
             items.append(
                 {
                     "id": item_id,
+                    "frame_number": numbers[item_id],
                     "image_url": f"/api/yolo-label/img/{item_id}.jpg",
                     "width": item.get("width", 1000),
                     "height": item.get("height", 520),
@@ -638,40 +683,157 @@ async def yolo_label_items():
     return {
         "items": items,
         "custom_yolo_active": pipeline.detector.custom_yolo_snooker.available,
+        "snooker_colors_loaded": pipeline.detector.custom_yolo_snooker.color_model is not None,
         "custom_yolo_has_pockets": getattr(pipeline.detector.custom_yolo_snooker, "has_pocket_class", False),
         "train_status": _read_yolo_train_status(),
     }
 
 
+# Label inference has its own detector: live tracking and pocket history stay untouched.
+_inference_lock = threading.Lock()
+_relabel_lock = threading.Lock()
+_label_model = None
+_label_version = None
+
+
+def _label_balls(frame, pockets=None, *, hard_only=False):
+    from app.calibration import TableCalibrator, label_pockets
+    from app.classifier import GlobalBallAssigner
+    from app.detector import CustomWarpedYOLODetector
+
+    global _label_model, _label_version
+    weights = BASE_DIR / "models" / "yolo_maxim_snooker.pt"
+    with _inference_lock:
+        if not weights.exists():
+            return []
+        version = weights.stat().st_mtime_ns
+        if _label_version != version:
+            model = CustomWarpedYOLODetector(weights)
+            if not model.available:
+                raise HTTPException(503, "YOLO-Modell konnte nicht geladen werden.")
+            _label_model, _label_version = model, version
+        calibration = TableCalibrator(DATA_DIR / "calibration.json")
+        if pockets is not None:
+            calibration.config.pockets = label_pockets(calibration.config.pockets, pockets)
+        balls, apps = _label_model.detect_warped_with_appearances(frame, calibration)
+        # Independent full snooker rack, never the active game's remaining inventory.
+        assignments = GlobalBallAssigner("snooker").assign(
+            {i: b.class_probs for i, b in enumerate(balls)}, min_slot_prob=0.0
+        )
+        if hard_only:
+            from app.classifier import score_snooker_probs
+
+            # Spend extra work on disagreement checks only during selective capture.
+            def uncertain(i, ball):
+                if (ball.confidence < .65 or max(ball.class_probs.values(), default=0.) < .7
+                        or i not in assignments or assignments[i][0] != ball.color):
+                    return True
+                classic = score_snooker_probs(apps[i], calibration.config)
+                return max(classic, key=classic.get) != ball.color
+
+            if not any(uncertain(i, ball) for i, ball in enumerate(balls)):
+                return []
+        return [{"cls": assignments[i][0], "x": b.x, "y": b.y, "r": b.radius}
+                for i, b in enumerate(balls) if i in assignments]
+
+
+@app.post("/api/yolo-label/redetect")
+def redetect_open(ids: List[str]):
+    import cv2
+    from datetime import datetime
+
+    if not _relabel_lock.acquire(blocking=False):
+        raise HTTPException(409, "Neuerkennung läuft bereits.")
+    try:
+        if _yolo_train_running:
+            raise HTTPException(409, "Bitte erst das Training abschließen.")
+        with _yolo_label_lock:
+            original = _load_yolo_meta()
+        proposals = {}
+        for key in dict.fromkeys(ids):
+            item = original.get(key)
+            if not item or item.get("verified") or Path(key).name != key:
+                continue
+            frame = cv2.imread(str(YOLO_SNOOKER_DIR / "images" / f"{key}.jpg"))
+            if frame is None:
+                continue
+            pockets = [b for b in item["boxes"] if b["cls"] == "pocket"]
+            balls = _label_balls(frame, pockets)
+            if balls:
+                proposals[key] = balls + pockets
+        with _yolo_label_lock:
+            current = _load_yolo_meta()
+            updates = {k: boxes for k, boxes in proposals.items() if current.get(k) == original[k]}
+            if updates:
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                backup = YOLO_SNOOKER_DIR / "backups"
+                backup.mkdir(exist_ok=True)
+                (backup / f"before_redetect_{stamp}.json").write_bytes(YOLO_SNOOKER_META.read_bytes())
+                for key, boxes in updates.items():
+                    current[key]["boxes"] = boxes
+                _save_yolo_meta(current)
+        return {"updates": updates, "skipped": len(set(ids)) - len(updates)}
+    finally:
+        _relabel_lock.release()
+
+
+_sample_history = deque(maxlen=32)
+
+
+@app.get("/api/yolo-label/sample-state")
+async def sample_state():
+    with pipeline._lock:
+        ended = next((e.event_id for e in pipeline.recent_events if e.type == "shot_ended"), None)
+        return {
+            "mode": pipeline.source.mode,
+            "paused": pipeline.paused or not pipeline.camera_enabled,
+            "health": pipeline.latest_health.model_dump(),
+            "tracker_state": sampling.sample_phase(pipeline.tracker.state, pipeline.latest_balls),
+            "last_shot": ended,
+            "priority": sampling.priority_frame(
+                pipeline.latest_balls, pipeline.calibrator.config.warped_width,
+                pipeline.calibrator.config.warped_height),
+        }
+
+
 @app.post("/api/yolo-label/capture")
-async def yolo_label_capture():
+async def yolo_label_capture(hard_only: bool = False, sample: str = ''):
     import cv2
     import time as _time
 
     with pipeline._lock:
+        if sample:
+            health = pipeline.latest_health
+            expected = {"motion": "SHOT_IN_PROGRESS", "rest": "IDLE"}.get(sample)
+            if (pipeline.source.mode != "stream" or pipeline.paused or health.obstructed
+                    or health.hand_detected or health.visible_pockets < 6
+                    or sampling.sample_phase(pipeline.tracker.state, pipeline.latest_balls) != expected):
+                return {"skipped": "Tisch oder Bewegung hat sich geändert"}
         warped = pipeline.latest_warped.copy() if pipeline.latest_warped is not None else None
-        balls = list(pipeline.latest_balls)
     if warped is None:
         raise HTTPException(status_code=503, detail="Noch kein Live-Kamerabild verfügbar.")
 
-    valid_classes = {"white", "red", "yellow", "green", "brown", "blue", "pink", "black"}
-    item_id = f"sn_{int(_time.time() * 1000)}"
+    if sample:
+        preview = sampling.sample_preview(warped)
+        for previous, _ in reversed(_sample_history):
+            if sampling.similar_sample(preview, previous):
+                return {"skipped": "Gleiche Tischlage"}
+    proposed = await asyncio.to_thread(_label_balls, warped, hard_only=hard_only)
+    if sample and (not proposed or any(sampling.same_layout(proposed, boxes) for _, boxes in _sample_history)):
+        return {"skipped": "Keine neue Tischlage"}
+    if hard_only:
+        if not proposed:
+            return {"skipped": "Keine unsichere Kugel"}
+        with _yolo_label_lock:
+            meta = _load_yolo_meta()
+            if meta and sampling.same_layout(proposed, meta[next(reversed(meta))]["boxes"]):
+                return {"skipped": "Gleiche Tischlage"}
+    wh, ww = warped.shape[:2]
+    item_id = f"sn_{_time.time_ns() // 1_000_000}"
     img_dir = YOLO_SNOOKER_DIR / "images"
     img_dir.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(img_dir / f"{item_id}.jpg"), warped, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
-
-    wh, ww = warped.shape[:2]
-    proposed = []
-    for b in balls:
-        cls_id = b.color if b.color in valid_classes else "red"
-        proposed.append(
-            {
-                "cls": cls_id,
-                "x": round(float(b.x), 1),
-                "y": round(float(b.y), 1),
-                "r": round(float(b.radius or 14.5), 1),
-            }
-        )
+    if not cv2.imwrite(str(img_dir / f"{item_id}.jpg"), warped, [int(cv2.IMWRITE_JPEG_QUALITY), 95]):
+        raise HTTPException(500, "Frame konnte nicht gespeichert werden.")
     for p in pipeline.calibrator.config.pockets:
         proposed.append(
             {
@@ -692,7 +854,11 @@ async def yolo_label_capture():
     with _yolo_label_lock:
         meta = _load_yolo_meta()
         meta[item_id] = entry
+        entry["frame_number"] = _frame_numbers(meta)[item_id]
         _save_yolo_meta(meta)
+
+    if sample:
+        _sample_history.append((preview, proposed))
 
     return {
         "ok": True,
@@ -720,6 +886,26 @@ class YoloApplyPocketsRequest(BaseModel):
     id: str
     pockets: List[YoloBoxItem]
     window_ms: int = 300_000
+    first: Optional[int] = None
+    last: Optional[int] = None
+
+
+def _camera_session(meta, source, window_ms):
+    ids = sorted(meta.keys())
+    # Group into contiguous camera sessions (gap > window_ms starts a new session)
+    sessions: List[List[str]] = []
+    prev_ms: Optional[int] = None
+    for k in ids:
+        try:
+            ms = int(k.split("_")[-1])
+        except ValueError:
+            ms = 0
+        if prev_ms is None or (ms - prev_ms) > window_ms:
+            sessions.append([])
+        sessions[-1].append(k)
+        prev_ms = ms
+    return next((s for s in sessions if source in s), [source])
+
 
 
 @app.post("/api/yolo-label/apply-pockets-session")
@@ -729,34 +915,35 @@ async def yolo_label_apply_pockets_session(req: YoloApplyPocketsRequest):
         for b in req.pockets
         if b.cls == "pocket"
     ]
-    if len(pockets_clean) < 1:
-        raise HTTPException(status_code=400, detail="Keine Löcher zum Übertragen vorhanden.")
+    if len(pockets_clean) != 6:
+        raise HTTPException(status_code=400, detail="Bitte genau sechs Löcher auswählen.")
 
     with _yolo_label_lock:
         meta = _load_yolo_meta()
         if req.id not in meta:
             raise HTTPException(status_code=404, detail="Bild-ID nicht gefunden.")
-        ids = sorted(meta.keys())
-        # Group into contiguous camera sessions (gap > window_ms starts a new session)
-        sessions: List[List[str]] = []
-        prev_ms: Optional[int] = None
-        for k in ids:
-            try:
-                ms = int(k.split("_")[-1])
-            except ValueError:
-                ms = 0
-            if prev_ms is None or (ms - prev_ms) > req.window_ms:
-                sessions.append([])
-            sessions[-1].append(k)
-            prev_ms = ms
-        target_session = next((s for s in sessions if req.id in s), [req.id])
-        updated_ids: List[str] = []
-        for tid in target_session:
-            ball_boxes = [b for b in meta[tid].get("boxes", []) if str(b.get("cls", "")).lower() != "pocket"]
-            meta[tid]["boxes"] = ball_boxes + [dict(p) for p in pockets_clean]
-            updated_ids.append(tid)
+        if (req.first is None) != (req.last is None):
+            raise HTTPException(400, "Bitte beide Frame-Nummern angeben.")
+        if req.first is not None:
+            numbers = _frame_numbers(meta)
+            if req.first < 1 or req.last < req.first:
+                raise HTTPException(400, "Ungültiger Frame-Bereich.")
+            targets = [k for k in meta if req.first <= numbers[k] <= req.last]
+            if not targets:
+                raise HTTPException(400, "Keine Bilder im angegebenen Bereich.")
+        else:
+            targets = _camera_session(meta, req.id, req.window_ms)
+
+        from datetime import datetime
+        backup = YOLO_SNOOKER_DIR / "backups"
+        backup.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        (backup / f"before_pockets_{stamp}.json").write_bytes(YOLO_SNOOKER_META.read_bytes())
+        for tid in targets:
+            balls = [b for b in meta[tid]["boxes"] if b["cls"] != "pocket"]
+            meta[tid]["boxes"] = balls + pockets_clean
         _save_yolo_meta(meta)
-    return {"ok": True, "updated_count": len(updated_ids), "updated_ids": updated_ids}
+    return {"ok": True, "updated_count": len(targets), "updated_ids": targets, "pockets": pockets_clean}
 
 
 def _run_pocket_autofill_bg() -> None:
@@ -801,6 +988,8 @@ def _run_pocket_autofill_bg() -> None:
 
 @app.post("/api/yolo-label/auto-pockets")
 async def yolo_label_auto_pockets():
+    if _relabel_lock.locked():
+        raise HTTPException(409, "Neuerkennung läuft noch.")
     global _yolo_train_running
     if _yolo_train_running:
         raise HTTPException(status_code=409, detail="Es läuft bereits ein Training / Auto-Fill.")
@@ -851,60 +1040,84 @@ async def yolo_label_delete(item_id: str):
     return {"ok": True}
 
 
+def _activate_training(run, decision):
+    import shutil
+    from app.detector import CustomWarpedYOLODetector
+    from app.snooker_colors import SnookerColors
+
+    global _label_version
+    messages = []
+    errors = decision["errors"]
+    for key, name, filename in (("yolo", "YOLO", "yolo_maxim_snooker.pt"),
+                                ("colors", "Farb-KI", "snooker_colors.npz")):
+        if not decision[key]:
+            reason = "Fehler, bisheriges Modell bleibt" if name in errors else "unverändert"
+            detail = decision.get("reasons", {}).get(key)
+            messages.append(f"{name} {reason}" + (f" ({detail})" if detail else ""))
+            continue
+        target = BASE_DIR / "models" / filename
+        source = run / (filename if key == "yolo" else "candidate.npz")
+        try:
+            if key == "yolo":
+                replacement = CustomWarpedYOLODetector(source)
+                if not replacement.available or not replacement.is_universal_ball_model:
+                    raise ValueError("Ungültiges YOLO-Modell")
+                replacement.weights_path = target
+            else:
+                if os.getenv("VISION_SNOOKER_COLORS") == "0":
+                    raise ValueError("Farb-KI deaktiviert")
+                replacement = SnookerColors(source)
+            if target.exists():
+                shutil.copy2(target, run / ("previous_" + filename))
+            staged = target.with_suffix(target.suffix + ".next")
+            shutil.copyfile(source, staged)
+            with _inference_lock, pipeline.frame_lock:
+                det = pipeline.detector.custom_yolo_snooker
+                if key == "yolo":
+                    replacement.color_model = det.color_model
+                staged.replace(target)
+                if key == "yolo":
+                    pipeline.detector.custom_yolo_snooker = replacement
+                else:
+                    det.color_model = replacement
+                _label_version = None
+            messages.append(f"{name} neu aktiv")
+        except Exception as exc:
+            errors.append(name)
+            messages.append(f"{name} unverändert ({exc})")
+    return " · ".join(messages)
+
+
 def _run_custom_yolo_train_bg() -> None:
     global _yolo_train_running
     import subprocess
     import sys
+    from datetime import datetime
 
     try:
-        script_path = Path(__file__).resolve().parent.parent / "scripts" / "train_maxim_yolo.py"
-        proc = subprocess.run(
-            [sys.executable, str(script_path), "--epochs", "80"],
-            cwd=str(script_path.parent.parent),
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode == 0:
-            with pipeline.frame_lock:
-                reloaded = pipeline.detector.custom_yolo_snooker.reload()
-                if hasattr(pipeline, "reset_yolo_pocket_calibration"):
-                    pipeline.reset_yolo_pocket_calibration()
-                pipeline.tracker.reset_baseline()
-            st = _read_yolo_train_status()
-            if reloaded:
-                st["message"] = st.get("message", "Fertig!") + " (Hot-Reload OK ✅)"
-                YOLO_SNOOKER_STATUS.write_text(
-                    json.dumps(st, indent=2, ensure_ascii=False), encoding="utf-8"
-                )
-        else:
-            err_tail = (proc.stderr or proc.stdout or "Unbekannter Fehler")[-400:]
-            YOLO_SNOOKER_STATUS.write_text(
-                json.dumps(
-                    {
-                        "state": "error",
-                        "message": f"Training fehlgeschlagen: {err_tail}",
-                        "progress": 0.0,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
-            )
+        run = YOLO_SNOOKER_DIR / "training_runs" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        run.mkdir(parents=True)
+        with (run / "training.log").open("wb") as log:
+            subprocess.run([sys.executable, "-u", "scripts/train_pair.py", str(run)],
+                           cwd=BASE_DIR, stdout=log, stderr=subprocess.STDOUT, check=True,
+                           env=dict(os.environ, PYTHONUTF8="1"))
+        decision = json.loads((run / "decision.json").read_text())
+        message = _activate_training(run, decision)
+        status = dict(state="error" if decision["errors"] else "done", message=message,
+                      progress=100, run=run.name,
+                      snooker_colors_loaded=pipeline.detector.custom_yolo_snooker.color_model is not None)
     except Exception as exc:
-        YOLO_SNOOKER_STATUS.write_text(
-            json.dumps(
-                {"state": "error", "message": f"Fehler: {exc}", "progress": 0.0},
-                indent=2,
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
+        status = dict(state="error", message=f"Training fehlgeschlagen ({exc})", progress=0)
+    try:
+        YOLO_SNOOKER_STATUS.write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
     finally:
         _yolo_train_running = False
 
 
 @app.post("/api/yolo-label/train")
 async def yolo_label_train():
+    if _relabel_lock.locked():
+        raise HTTPException(409, "Neuerkennung läuft noch.")
     global _yolo_train_running
     if _yolo_train_running:
         raise HTTPException(status_code=409, detail="Custom-YOLO-Training läuft bereits.")
@@ -921,7 +1134,7 @@ async def yolo_label_train():
     YOLO_SNOOKER_DIR.mkdir(parents=True, exist_ok=True)
     init_status = {
         "state": "preparing",
-        "message": f"Starte Custom-YOLO-Training auf RTX 4070 SUPER ({verified_n} Bilder)…",
+        "message": f"Starte YOLO und Farb-KI ({verified_n} Bilder)…",
         "progress": 3.0,
     }
     YOLO_SNOOKER_STATUS.write_text(

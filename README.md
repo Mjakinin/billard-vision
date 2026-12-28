@@ -109,9 +109,7 @@ Then open **Vision Studio** at **http://127.0.0.1:8765**.
 
 | Script | Purpose |
 | --- | --- |
-| `Start_Billard.bat` | Starts Vision Server (`:8765`), Read-Only Viewer (`:8766`), and neighbor `snooker-app` Scoreboard (`:4321/scoreboard/`), then opens both in the browser. |
-| `Start_Aufnahme.bat` | Records match video (10 FPS MP4) and samples high-quality frames for YOLO dataset expansion while playing. |
-| `Start_YOLO_Label.bat` | Opens the browser-based YOLO annotation & training interface at `http://127.0.0.1:8765/yolo-label`. |
+| `Start_Billard.bat` | Opens Vision Studio, Scoreboard and YOLO Label. Press A for video and photos (Ctrl+C in the recording window stops both), H for Mi A3 controls, Y for labels, V for the viewer, S for a stream link or Q to quit. |
 | `Start_Online_Stream.bat` | Opens a read-only Cloudflare Quick Tunnel for port `8766` so remote viewers can follow live scores & camera stream without admin access. |
 | `start_scrcpy_handy.bat` | Optional wireless ADB/`scrcpy` helper for monitoring the mounted phone screen. |
 
@@ -128,7 +126,7 @@ Then open **Vision Studio** at **http://127.0.0.1:8765**.
 
 ## Custom YOLO Training Workflow
 
-Large recordings (`data/`) and trained model weights (`models/*.pt`) are intentionally gitignored to keep the repository lightweight. To train or adapt the detector to your own table and lighting:
+Large recordings (`data/`) and trained model weights (`models/`) are intentionally gitignored to keep the repository lightweight. To train or adapt the detector to your own table and lighting:
 
 1. Capture frames from the live table via `/yolo-label` or `scripts/auto_capture_yolo_frames.py`.
 2. Annotate balls and pockets in **YOLO Label Studio** (`http://127.0.0.1:8765/yolo-label`).
@@ -136,7 +134,25 @@ Large recordings (`data/`) and trained model weights (`models/*.pt`) are intenti
    ```powershell
    .\.venv\Scripts\python.exe scripts\train_maxim_yolo.py
    ```
-   Frames listed in `scripts/holdout.json` are excluded from training exports and kept as a side-lit holdout benchmark, with train/val splits grouped strictly by recording session to prevent data leakage.
+   The exporter reserves the benchmark images before splitting by session. For a single session it reserves the last fifth for validation. A dark ball next to a pocket or the cue ball at the rail gets an extra exposure and contrast variant in the training split only. The recorder samples uncertain classifications and movement along the rail more frequently, while filtering repeats and obstructed views.
+
+---
+
+### Optional Snooker color model
+
+The universal ball detector can combine its usual color estimates with `models/snooker_colors.npz` for Snooker streams, replays and label proposals. 8-Ball and Pyramid use their own classifiers. Set `VISION_SNOOKER_COLORS=0` before starting the tracker to disable this model. Missing or invalid weights also fall back to classic colors.
+
+Use **YOLO + Farb-KI trainieren** in Label Studio. The server compares the installed pair, each candidate separately and the combined pair on local frames 59–69, 212–251 and the IDs in `scripts/holdout.json`. Color scoring checks both raw and inventory-constrained predictions. The Snooker video check uses the detector and tracker on two clips, including the disappearance of black. These clips test tracking only. They do not verify scoring or foul decisions.
+
+Keep `data/edge_check/edge_reference.mp4` (a copy of `maxim_live_match_20261228_003134.mp4`) and its matching `calibration.json` together. Both files are local and excluded from Git. The reference video must be 10 fps. The annotated intervals in `scripts/edge_replay.py` start after the last training capture. Reserve them for evaluation. Missing reference data prevents automatic promotion.
+
+Extra detections are reported separately from those affecting play. For a single extra with every labelled ball matched, the check compares Snooker sessions with and without that detection. It checks startup, scoring, turn, prompts and persistent tracks. Keep the local data/edge_check/hand_case.json together with hand_reference.mp4 (a copy of maxim_live_match_20261227_184608.mp4) for the recorded hand test. Other single extras are held for 36 frames as a synthetic stress test. Ambiguous extras still count in full.
+
+A candidate must improve at least one metric without worsening another on either camera or in any scored interval. Ties keep the current weights. If both candidates qualify separately, their combination must also preserve the improvements. When the combination fails, only the separately validated YOLO replacement is eligible.
+
+The server switches approved models between frames and invalidates the label cache. Each run stores its decisions, logs and previous weights for changed models under `data/yolo_snooker/training_runs/`. Standalone training scripts only produce candidates.
+
+The optional **Nur schwierige Frames** filter in Label Studio saves uncertain auto-captures or conflicting color predictions and skips repeated layouts. Use manual captures for missed detections and regular samples of ordinary play.
 
 ---
 

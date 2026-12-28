@@ -47,6 +47,7 @@ for %%P in (8765 8766 4321) do (
     )
 )
 
+if exist "%USERPROFILE%\CameraProbe\Start_BillardCam.cmd" call "%USERPROFILE%\CameraProbe\Start_BillardCam.cmd"
 echo [1/2] Starte Vision-Server (8765) + Read-Only Online-Sync (8766) ...
 start "Billard Vision Tracker (Port 8765)" /min cmd /k "cd /d ""%VISION_DIR%"" && .venv\Scripts\python.exe -m app.run_server"
 
@@ -87,23 +88,43 @@ echo.
 start "" "http://localhost:8765"
 start "" "http://localhost:4321/scoreboard"
 
-:MENU
-echo Optionen: [a] = Aufnahme starten  ^|  [v] = Online-Ansicht  ^|  [y] = YOLO Label  ^|  [ENTER] = Beenden
-set "CHOICE="
-set /p "CHOICE=Auswahl: "
-if /i "!CHOICE!"=="a" (
-    start "" "%VISION_DIR%\Start_Aufnahme.bat"
-    goto MENU
-)
-if /i "!CHOICE!"=="v" (
-    start "" "https://snooker.maxim.tk/scoreboard"
-    goto MENU
-)
-if /i "!CHOICE!"=="y" (
-    start "" "http://localhost:8765/yolo-label"
-    goto MENU
-)
+start "" "http://localhost:8765/yolo-label"
 
+:MENU
+echo.
+echo   [A] Aufnahme + Fotos     [H] Handy-Steuerung    [Y] YOLO Label
+echo   [V] Online-Ansicht       [S] Stream-Link        [Q] Beenden
+choice /c AHYVSQ /n /m "Taste druecken: "
+if errorlevel 255 goto MENU
+if errorlevel 6 goto EXIT
+if errorlevel 5 goto STREAM
+if errorlevel 4 goto VIEW
+if errorlevel 3 goto LABEL
+if errorlevel 2 goto PHONE
+if errorlevel 1 goto RECORD
+goto MENU
+
+:RECORD
+start "Billard Aufnahme + Fotos - Strg+C zum Stoppen" /D "%VISION_DIR%" "%VISION_DIR%\.venv\Scripts\python.exe" scripts\record_match_video.py --url http://127.0.0.1:8765 --fps 10 --max-minutes 15 --photos
+goto MENU
+
+:PHONE
+start "Mi A3 - BillardCam" powershell.exe -NoProfile -File "%USERPROFILE%\CameraProbe\MiA3-Steuerung.ps1"
+goto MENU
+
+:LABEL
+start "" "http://localhost:8765/yolo-label"
+goto MENU
+
+:VIEW
+start "" "https://snooker.maxim.tk/scoreboard"
+goto MENU
+
+:STREAM
+start "Billard Stream" "%VISION_DIR%\Start_Online_Stream.bat"
+goto MENU
+
+:EXIT
 echo.
 echo Beende Server und melde Online-Status sauber ab ...
 taskkill /FI "WINDOWTITLE eq Billard Vision Tracker (Port 8765)*" /T /F >nul 2>&1

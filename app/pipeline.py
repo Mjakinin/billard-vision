@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
@@ -57,6 +57,8 @@ class VisionPipeline:
         self._jpeg_cache = {}
         self._hud = "IDLE"
         self._frame_id = 0
+        self._last_signal = None
+        self._signal_sent_at = 0.0
         self._stable_rack = 0
         self._previous_counts = None
         self.live_replay = False
@@ -99,7 +101,8 @@ class VisionPipeline:
         self._event_callback = callback
 
     def _emit_event(self, event: VisionEvent) -> None:
-        self.recent_events.appendleft(event)
+        if event.type != "play_signal":
+            self.recent_events.appendleft(event)
         if self._event_loop and self._event_callback:
             try:
                 asyncio.run_coroutine_threadsafe(
@@ -327,14 +330,7 @@ class VisionPipeline:
         if not self.show_overlay:
             return canvas
 
-        # Subtle translucent broadcast rail border & pocket rings
         guide = canvas.copy()
-        pts = np.array([list(map_pt(c.x, c.y)) for c in cfg.corners], dtype=np.int32)
-        if len(pts) == 4:
-            cv2.polylines(guide, [pts], True, (110, 225, 155), 1, cv2.LINE_AA)
-            for pt in pts:
-                cv2.circle(guide, tuple(pt), 4, (110, 235, 160), -1, cv2.LINE_AA)
-
         missing_set = set(health.missing_pockets)
         for p in cfg.pockets:
             rx, ry = self.calibrator.warped_to_raw(p.x, p.y)
@@ -359,6 +355,7 @@ class VisionPipeline:
         health: TableHealth,
         state: str,
         include_hud: bool = True,
+        show_corners: bool = False,
     ) -> np.ndarray:
         canvas = raw.copy()
         cfg = self.calibrator.config
@@ -367,7 +364,7 @@ class VisionPipeline:
             [[int(round(c.x)), int(round(c.y))] for c in cfg.corners],
             dtype=np.int32,
         )
-        if len(pts) == 4:
+        if show_corners and len(pts) == 4:
             cv2.polylines(guide, [pts], True, (110, 225, 155), 1, cv2.LINE_AA)
             for pt in pts:
                 cv2.circle(guide, tuple(pt), 5, (110, 235, 160), -1, cv2.LINE_AA)
@@ -785,7 +782,7 @@ class VisionPipeline:
             self.can_detect_mode
             and not health.obstructed
             and not health.hand_detected
-            and (self._needs_game_mode_detect or self._frame_id % 8 == 0)
+            and self._needs_game_mode_detect
         ):
             prev_detected = bool(self.game_mode_report.auto_detected)
             prev_reason = self.game_mode_report.reason
@@ -818,16 +815,21 @@ class VisionPipeline:
             hud_state = self.tracker.state
 
         counts = self.tracker._current_stable_counts()
-        clean = (counts and not self.paused and not health.obstructed and not hand_detected
+        clean = (counts and not self.paused and not health.obstructed and not health.hand_detected
                  and self.tracker.state == "IDLE" and all(t.speed < 2 for t in self.tracker.tracks.values()
                                                          if not t.missed_frames))
-        self._stable_rack = self._stable_rack + 1 if clean and counts == self._previous_counts else 0
-        self._previous_counts = counts
+        # Briefly held tracks preserve readiness, but cannot confirm the rack.
+        setup = counts
+        if live and self.locked_mode is None and self.tracker.game_mode == "snooker":
+            setup = dict(Counter(b.color for b in tracked))
+        self._stable_rack = self._stable_rack + 1 if clean and setup == self._previous_counts else 0
+        self._previous_counts = setup
         if self.session:
-            if self._stable_rack >= 8 and self.locked_mode is None:
+            if self._stable_rack >= 8 and self.locked_mode is None and setup == counts:
                 self.session.auto_lock(counts)
             if events:
                 events = self.session.observe(events)
+            self.session.check_visibility(counts, bool(clean), time.monotonic())
         with self._lock:
             self._frame_id += 1
             self.latest_raw, self.latest_warped = raw, warped
@@ -838,6 +840,13 @@ class VisionPipeline:
         self._publish_health(health)
         for evt in events:
             self._emit_event(evt)
+        if self.session and self.source.mode == "stream" and self.camera_enabled:
+            signal = self.session.play_signal(health, counts)
+            now = time.monotonic()
+            # Heartbeats come only from fresh frames. No stale green light on a frozen stream.
+            if signal != self._last_signal or now - self._signal_sent_at >= .75:
+                self._last_signal, self._signal_sent_at = signal, now
+                self._emit_event(VisionEvent(type="play_signal", signal=signal[0], message=signal[1]))
         return events
 
     def _publish_health(self, health: TableHealth) -> None:
@@ -940,7 +949,7 @@ class VisionPipeline:
         elif view == "raw" and crop and self.crop_to_table:
             frame = self._draw_cropped_raw_debug(raw, crop, *args)
         elif view in ("raw", "raw_full"):
-            frame = self._draw_raw_debug(raw, *args, include_hud=True) if self.show_overlay else raw
+            frame = self._draw_raw_debug(raw, *args, show_corners=view == "raw_full") if self.show_overlay else raw
         else:
             frame = self._draw_warped_debug(warped, *args) if self.show_overlay else warped
         quality = 95 if view.endswith("_clean") else 82
@@ -967,7 +976,7 @@ class VisionPipeline:
                 "rack_locked": self.locked_mode is not None,
                 "remaining": self.tracker.assigner.remaining.copy(),
                 "ready_frames": self._stable_rack,
-                "pending": sorted(self.tracker._pending_respots),
+                "pending": sorted(self.tracker._pending_respots | (self.session.missing if self.session else set())),
                 "inventory_potted": list(self.tracker.assigner.potted),
                 "show_overlay": self.show_overlay,
                 "crop_to_table": self.crop_to_table,

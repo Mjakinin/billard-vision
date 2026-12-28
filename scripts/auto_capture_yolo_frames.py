@@ -1,80 +1,91 @@
-"""
-Smart background dataset capturer for `/yolo-label`:
-- Polls the local Vision Server RAM snapshot (`0` extra Wi-Fi connections to the phone!).
-- Only calls `POST /api/yolo-label/capture` when the table layout has genuinely changed
-  since the last saved frame (avoids saving duplicate still images while idle).
-- Stops automatically once `max_frames` diverse frames are collected.
-"""
-
-from __future__ import annotations
-
+"""Collect distinct training frames from the local tracker, without a second phone stream."""
 import argparse
 import json
+import random
 import time
 import urllib.request
 
-import cv2
-import numpy as np
+
+class ShotSampler:
+    def __init__(self):
+        self.last_event = None
+        self.moving = False
+        self.next_motion = 0
+        self.next_rest = 0
+        self.last_capture = -float("inf")
+        self.clear_since = None
+
+    def choose(self, state, now):
+        if state.get("mode") != "stream" or state.get("paused"):
+            self.clear_since = None
+            return
+        health = state.get("health") or {}
+        phase = state.get("tracker_state")
+        moving = phase in ("SHOT_IN_PROGRESS", "SETTLING")
+        # A short shot can start and finish between two polls.
+        event = state.get("last_shot")
+        if moving and not self.moving:
+            self.next_motion = now + random.uniform(.25, .75)
+        if (self.moving and not moving) or (event and event != self.last_event):
+            self.next_rest = 0
+            self.clear_since = None
+        self.last_event = event
+        self.moving = moving
+        if (health.get("obstructed") or health.get("hand_detected")
+                or health.get("visible_pockets", 0) < 6):
+            self.clear_since = None
+            return
+        priority = state.get("priority", False)
+        if moving:
+            self.clear_since = None
+            if phase == "SHOT_IN_PROGRESS" and (
+                now >= self.next_motion or (priority and now - self.last_capture >= 1)
+            ):
+                self.last_capture = now
+                self.next_motion = now + random.uniform(2, 4)
+                return "motion"
+        elif phase == "IDLE":
+            if self.clear_since is None:
+                self.clear_since = now
+            if now - self.clear_since >= .35 and (
+                now >= self.next_rest or (priority and now - self.last_capture >= 1.5)
+            ):
+                self.last_capture = now
+                self.next_rest = now + 5  # also catch manual repositioning
+                return "rest"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--url", default="http://127.0.0.1:8765")
-    parser.add_argument("--max-frames", type=int, default=50)
-    parser.add_argument("--interval", type=float, default=4.0)
-    parser.add_argument("--min-diff", type=float, default=0.0045)
-    args = parser.parse_args()
-
-    prev_gray = None
-    captured = 0
-    print(f"Smart YOLO Auto-Capture active (up to {args.max_frames} diverse frames)...", flush=True)
-
-    while captured < args.max_frames:
+def sample_frames(url, max_minutes, stop):
+    sampler = ShotSampler()
+    deadline = time.monotonic() + 60 * max_minutes
+    count = 0
+    print("Foto-Sampler aktiv: Tischlagen und Bewegung", flush=True)
+    while not stop.is_set() and time.monotonic() < deadline:
         try:
-            st = json.loads(urllib.request.urlopen(f"{args.url}/api/state", timeout=4).read())
-            if st.get("mode") != "stream":
-                time.sleep(args.interval)
-                continue
-
-            # Skip mid-blur fast frames and dark/obstructed table frames (<6 pockets)
-            t_state = st.get("tracker_state", "IDLE")
-            visible_pockets = (st.get("health") or {}).get("visible_pockets", 0)
-            if t_state == "SHOT_IN_PROGRESS" or visible_pockets < 6:
-                time.sleep(1.5)
-                continue
-
-            raw_bytes = urllib.request.urlopen(
-                f"{args.url}/api/snapshot/warped_clean", timeout=4
-            ).read()
-            img = cv2.imdecode(np.frombuffer(raw_bytes, np.uint8), cv2.IMREAD_COLOR)
-            if img is None:
-                time.sleep(args.interval)
-                continue
-
-            gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (7, 7), 0)
-            if prev_gray is not None and prev_gray.shape == gray.shape:
-                diff_ratio = float(np.mean(cv2.absdiff(gray, prev_gray) > 18))
-                if diff_ratio < args.min_diff:
-                    time.sleep(args.interval)
-                    continue
-
-            req = urllib.request.Request(f"{args.url}/api/yolo-label/capture", method="POST")
-            res = json.loads(urllib.request.urlopen(req, timeout=5).read())
-            if res.get("ok"):
-                prev_gray = gray
-                captured += 1
-                item = res.get("item", {})
-                print(
-                    f"  Captured {captured}/{args.max_frames}: {item.get('id')} "
-                    f"({len(item.get('boxes', []))} balls pre-labeled)",
-                    flush=True,
-                )
+            with urllib.request.urlopen(f"{url}/api/yolo-label/sample-state", timeout=4) as response:
+                kind = sampler.choose(json.load(response), time.monotonic())
+            if kind:
+                req = urllib.request.Request(
+                    f"{url}/api/yolo-label/capture?sample={kind}", method="POST")
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    result = json.load(response)
+                if result.get("ok"):
+                    count += 1
+                    print(f"  Foto {count}: Frame {result['item']['frame_number']} ({kind})", flush=True)
         except Exception as exc:
             print(f"  [warn] {exc}", flush=True)
+            stop.wait(1)
+        stop.wait(.25)
+    print(f"Fertig: {count} Fotos in /yolo-label.")
 
-        time.sleep(args.interval)
 
-    print(f"Done! Captured {captured} diverse frames into /yolo-label.", flush=True)
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", default="http://127.0.0.1:8765")
+    parser.add_argument("--max-minutes", type=float, default=15)
+    args = parser.parse_args()
+    from threading import Event
+    sample_frames(args.url, args.max_minutes, Event())
 
 
 if __name__ == "__main__":

@@ -307,7 +307,9 @@ class VisionEvent(BaseModel):
         "health",
         "status",
         "baseline_reset",
+        "play_signal",
     ]
+    signal: Optional[Literal["go", "stop", "wait", "hold"]] = None
     game_mode: Optional[GameMode] = None
     shot_id: Optional[str] = None
     ball: Optional[str] = None

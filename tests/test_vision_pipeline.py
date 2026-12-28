@@ -984,3 +984,39 @@ def test_snooker_white_squatting_on_pink_auto_heals_in_idle():
     assert by_pos.get((230, 95)) == "white", f"White remained trapped in pink slot: {by_pos}"
     assert by_pos.get((268, 179)) == "pink", f"Real Pink remained displaced into red: {by_pos}"
     assert by_pos.get((325, 154)) == "red", f"Red changed unexpectedly: {by_pos}"
+
+
+def test_dark_cloth_beats_partial_saturated_patch():
+    frame = np.full((720, 1280, 3), (45, 85, 150), dtype=np.uint8)
+    frame[110:640, 75:1100] = (45, 51, 49)
+    frame[170:590, 110:350] = (30, 75, 35)
+    report = TableCalibrator(None).auto_detect_table(frame, persist=False)
+    assert report.success
+    assert max(p.x for p in report.corners) > 1050
+
+
+def test_repeated_reds_outweigh_two_glare_patches():
+    from app.classifier import BallAppearance, auto_detect_game_mode
+    red = BallAppearance(.01, 0, .8, 1, 150, 200, 120, 180, 155, 1, 150, 200, 120, 180, 155)
+    glare = BallAppearance(.45, 0, .32, 20, 125, 210, 170, 140, 160, 20, 120, 190, 160, 140, 160)
+    cfg = TableCalibrator(None).config
+    assert auto_detect_game_mode([red]*7 + [glare]*2, cfg).active == "snooker"
+    assert auto_detect_game_mode([red]*2 + [glare]*2, cfg).active == "8ball"
+
+
+def test_idle_blue_hold_expires_and_never_confirms_missing_ball():
+    from app.models import DetectedBall
+    from app.tracker import ShotAndPocketTracker
+
+    tracker = ShotAndPocketTracker()
+    cfg = TableCalibrator(None).config
+    for _ in range(12):
+        ball = DetectedBall(color="blue", x=77, y=85, radius=14,
+                            confidence=.93, class_probs={"blue": .98})
+        tracker._update_tracks([ball], cfg, False)
+    assert tracker._current_stable_counts() == {"blue": 1}
+    for _ in range(12):
+        shown = tracker._update_tracks([], cfg, False)
+        assert [b.color for b in shown] == ["blue"]
+        assert not tracker._current_stable_counts()
+    assert not tracker._update_tracks([], cfg, False)

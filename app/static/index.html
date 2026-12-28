@@ -367,7 +367,7 @@
               <button id="btn-src-preset" type="button">Laden</button>
             </div>
             <div class="row">
-              <input id="stream-url" type="text" value="http://192.168.0.83:8080/mjpeg" placeholder="http://192.168.0.83:8080/mjpeg oder 0" />
+              <input id="stream-url" type="text" value="" placeholder="http://127.0.0.1:8090/video oder 0" />
               <button id="btn-src-stream" type="button">Verbinden</button>
             </div>
             <p class="hint" id="source-status">Verbinde mit Kamera …</p>
@@ -796,12 +796,13 @@
           healthPill.className = `pill ${s.health.level}`;
           healthText.textContent = s.health.message;
           clientsCount.textContent = s.connected_clients;
-          const reds = s.game_mode?.active === "snooker" ? " · " + (s.remaining.red || 0) + " Rote" : "";
+          const redCount = s.rack_locked ? s.remaining?.red : s.ball_counts?.red;
+          const reds = s.game_mode?.active === "snooker" ? " · " + (redCount ?? 0) + " Rote" : "";
           const pending = s.pending.length ? " · Zurücklegen: " + s.pending.join(", ") : "";
           document.getElementById("rack-state").textContent = s.review ||
             (s.rack_locked ? "Spiel aktiv" + reds + pending :
               s.mode === "file" ? "Videoanalyse ohne Wertung" :
-              s.game_mode?.auto_detected ? `${s.game_mode.reason} (${s.ball_count} Kugeln)` :
+              s.game_mode?.auto_detected ? `${s.game_mode.reason} (${s.ball_count} Kugeln)${reds}` :
               (s.game_mode?.reason || "Kein Spiel erkannt – Kugeln aufbauen oder Modus wählen"));
           fpsPill.textContent = `${s.fps} FPS · ${s.tracker_state}`;
           if (s.game_mode) {

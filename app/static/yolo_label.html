@@ -321,6 +321,17 @@
     .thumb.current { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
     .thumb.verified { border-color: #10b981; }
     .thumb.has-pockets { border-bottom-color: var(--cyan); }
+    .thumb .frame-id {
+      position: absolute;
+      bottom: 2px;
+      right: 2px;
+      background: rgba(0,0,0,.84);
+      border-radius: 3px;
+      padding: 2px 3px;
+      color: #fff;
+      font: bold 10px monospace;
+    }
+    .thumb.current .frame-id { background: var(--accent); color: #101520; }
     .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .thumb .tag {
       position: absolute;
@@ -358,6 +369,12 @@
       font-size: 11px;
       color: #d1fae5;
     }
+    #redetect-panel { background:#10251f; border:1px solid #35775c; border-radius:12px; color:#eefdf5; width:min(440px,90vw); padding:22px; }
+    #redetect-panel::backdrop { background:#02100cc9; }
+    #redetect-panel input { width:100px; padding:8px; background:#071510; color:white; border:1px solid #559f81; border-radius:6px; }
+    #redetect-panel p { line-height:1.5; font-size:14px; }
+    #redetect-panel button:disabled { opacity:.5; }
+    #redetect-result:empty { display:none; }
   </style>
 </head>
 <body>
@@ -370,12 +387,26 @@
       <span id="pockets-badge" class="badge cyan">🕳️ 0 / 0 mit 6 Löchern</span>
     </div>
     <div class="controls">
+      <a id="review-back" href="/yolo-label" style="display:none;color:#5eead4"></a>
       <button id="btn-capture" class="primary">📸 1 Bild knipsen</button>
       <button id="btn-autocap">⏺ Auto-Capture (2.5s)</button>
-      <button id="btn-train" class="gold">🚀 Auf RTX 4070 SUPER trainieren</button>
+      <label title="Auto-Capture überspringt sichere Erkennungen und fast identische Tischlagen. Einzelbilder werden immer gespeichert."><input type="checkbox" id="hard-only"> Nur schwierige Frames</label>
+      <button id="btn-redetect" title="Nur offene Bilder ab der gewählten Nummer. Löcher bleiben erhalten.">Offene Frames neu erkennen</button>
+      <span id="redetect-result" role="status"></span>
+      <button id="btn-train" class="gold">🚀 YOLO + Farb-KI trainieren</button>
     </div>
   </header>
 
+  <dialog id="redetect-panel" aria-labelledby="detect-title">
+    <form id="detect-form">
+      <h3 id="detect-title">Offene Frames neu erkennen</h3>
+      <label>Ab Frame <input id="detect-start" type="number" min="1" required autofocus></label>
+      <p id="detect-count" role="status"></p>
+      <p>Kugelvorschläge werden ersetzt. Bestätigte Frames und gespeicherte Taschen bleiben erhalten. Ungespeicherte Änderungen in diesen Frames gehen verloren.</p>
+      <button type="button" id="detect-cancel">Abbrechen</button>
+      <button class="primary" id="detect-submit" type="submit">Erkennung starten</button>
+    </form>
+  </dialog>
   <main>
     <div id="train-banner" class="train-banner">
       <div id="train-msg" style="font-weight:600; font-size:13px;">Training läuft…</div>
@@ -413,7 +444,10 @@
       </div>
       <div class="controls">
         <button id="btn-copy-pockets" class="cyan" title="Kopiert die 6 Löcher vom letzten Bild mit Löchern (Taste P)">📋 Löcher kopieren (P)</button>
-        <button id="btn-apply-session" class="cyan" title="Überträgt diese 6 Löcher auf alle Bilder derselben Kamera-Serie (±5 Min)">⚡ Auf Serie anwenden</button>
+        <button id="btn-apply-session" class="cyan" title="Alle Bilder der aktuellen Kameraserie">Auf ganze Serie</button>
+        <label>Von Frame <input id="pocket-first" type="number" min="1" step="1" style="width:72px"></label>
+        <label>bis <input id="pocket-last" type="number" min="1" step="1" style="width:72px"></label>
+        <button id="btn-apply-range" class="cyan">Auf Bereich anwenden</button>
         <button id="btn-next-nopocket" title="Springt direkt zum nächsten Bild ohne 6 Löcher (Taste N)">⏭ Nächstes ohne 6 Löcher (N)</button>
         <button id="btn-autofill-pockets" class="gold" title="Lernt aus deinen ~10–20 gelabelten Bildern und füllt automatisch alle restlichen Bilder mit 6 Löchern">🤖 Rest auto-füllen (KI)</button>
       </div>
@@ -630,24 +664,42 @@
       const pColor = pCount === 6 ? "#34d399" : "#22d3ee";
       const rColor = rCount === 15 ? "#34d399" : "#fca5a5";
       const status = it.verified ? `<span style="color:#34d399;font-weight:700">✓ Bestätigt</span>` : `<span style="color:#fbbf24">● Offen</span>`;
-      const hovTxt = (hoverIdx >= 0 && it.boxes[hoverIdx])
-        ? ` · <span style="color:#67e8f9">Hover: ${CLASS_MAP[it.boxes[hoverIdx].cls]?.label || ""} r=${Number(it.boxes[hoverIdx].r || DEFAULT_BALL_R).toFixed(1)}px</span>`
-        : "";
-      countsBar.innerHTML = `${status} · <strong>Bild ${currentIdx + 1}/${items.length}</strong> · <strong>${bCount} Kugeln</strong> (<span style="color:${rColor};font-weight:700">${rCount} Rot</span>) · <span style="color:${pColor};font-weight:700">${pCount}/6 Löcher</span>${hovTxt}`;
+      countsBar.innerHTML = `${status} · <strong class="selected-id"></strong> · ${items.length} Bilder · <strong>${bCount} Kugeln</strong> (<span style="color:${rColor};font-weight:700">${rCount} Rot</span>) · <span style="color:${pColor};font-weight:700">${pCount}/6 Löcher</span>`;
+      countsBar.querySelector(".selected-id").textContent = frameId(it);
       updateViewControls();
     }
 
+    function frameId(item) {
+      return "Frame " + item.frame_number;
+    }
+
+    function followSelection() {
+      const current = filmstripEl.children[currentIdx];
+      if (!current) return;
+      const strip = filmstripEl.getBoundingClientRect();
+      const thumb = current.getBoundingClientRect();
+      filmstripEl.scrollLeft += thumb.left - strip.left + (thumb.width - strip.width) / 2;
+    }
+    window.addEventListener("resize", followSelection);
+
     function renderFilmstrip() {
-      filmstripEl.innerHTML = "";
+      const fragment = document.createDocumentFragment();
       items.forEach((it, idx) => {
         const pCount = countPockets(it);
         const div = document.createElement("div");
         div.className = "thumb" + (idx === currentIdx ? " current" : "") + (it.verified ? " verified" : "") + (pCount >= 6 ? " has-pockets" : "");
         const pBadge = pCount > 0 ? `<span class="ptag">🕳️${pCount}</span>` : "";
-        div.innerHTML = `<img src="${it.image_url}" loading="lazy" /><span class="tag">${it.verified ? "✓" : (idx + 1)} (${countBalls(it)})</span>${pBadge}`;
+        div.innerHTML = `<img src="${it.image_url}" loading="lazy" /><span class="tag">${it.verified ? "✓" : "●"} (${countBalls(it)})</span>${pBadge}`;
+        const id = document.createElement("span");
+        id.className = "frame-id";
+        id.textContent = frameId(it);
+        div.title = frameId(it) + " · " + it.id;
+        div.appendChild(id);
         div.onclick = () => selectIndex(idx);
-        filmstripEl.appendChild(div);
+        fragment.appendChild(div);
       });
+      filmstripEl.replaceChildren(fragment);
+      followSelection();
     }
 
     function draw() {
@@ -681,15 +733,15 @@
           const isFocusedRed = i === focusedRedIdx;
           if (isRed && redMode === "off" && !isFocusedRed) continue;
 
-          const isHover = i === hoverIdx || i === dragIdx;
+          const isDragging = i === dragIdx;
           const meta = CLASS_MAP[b.cls] || CLASS_MAP.red;
           const r = b.r || (isPocket ? DEFAULT_POCKET_R : DEFAULT_BALL_R);
 
           if (isPocket) {
             ctx.beginPath();
             ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
-            ctx.lineWidth = isHover ? 3.2 : 2.3;
-            ctx.strokeStyle = isHover ? "#ffffff" : "#22d3ee";
+            ctx.lineWidth = isDragging ? 3.2 : 2.3;
+            ctx.strokeStyle = isDragging ? "#ffffff" : "#22d3ee";
             ctx.stroke();
 
             ctx.save();
@@ -708,17 +760,6 @@
             ctx.strokeStyle = "#67e8f9";
             ctx.stroke();
 
-            if (isHover) {
-              const label = `Loch r=${r.toFixed(1)}`;
-              ctx.font = "700 11px system-ui, sans-serif";
-              const tw = ctx.measureText(label).width;
-              const tx = Math.max(4, Math.min(canvas.width - tw - 10, b.x - tw / 2));
-              const ty = b.y > 45 ? b.y - r - 6 : b.y + r + 15;
-              ctx.fillStyle = "rgba(8, 51, 68, 0.9)";
-              ctx.fillRect(tx - 4, ty - 11, tw + 8, 15);
-              ctx.fillStyle = "#cffafe";
-              ctx.fillText(label, tx, ty);
-            }
             continue;
           }
 
@@ -726,13 +767,13 @@
           // Makes any UNLABELED red ball inside the tight 15-red triangle jump right out!
           if (isRed && !isFocusedRed && (redMode === "dot" || focusedRedIdx >= 0)) {
             ctx.beginPath();
-            ctx.arc(b.x, b.y, isHover ? 5.2 : 3.6, 0, Math.PI * 2);
-            ctx.fillStyle = isHover ? "#ffffff" : "#34d399";
+            ctx.arc(b.x, b.y, isDragging ? 5.2 : 3.6, 0, Math.PI * 2);
+            ctx.fillStyle = isDragging ? "#ffffff" : "#34d399";
             ctx.fill();
             ctx.lineWidth = 1.3;
             ctx.strokeStyle = "#04120c";
             ctx.stroke();
-            if (isHover) {
+            if (isDragging) {
               ctx.beginPath();
               ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
               ctx.lineWidth = 1.8;
@@ -744,8 +785,8 @@
 
           ctx.beginPath();
           ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
-          ctx.lineWidth = isFocusedRed ? 3.8 : (isHover ? 3.4 : 2.3);
-          ctx.strokeStyle = isFocusedRed ? "#fde047" : (isHover ? "#ffffff" : meta.color);
+          ctx.lineWidth = isFocusedRed ? 3.8 : (isDragging ? 3.4 : 2.3);
+          ctx.strokeStyle = isFocusedRed ? "#fde047" : (isDragging ? "#ffffff" : meta.color);
           ctx.stroke();
 
           ctx.beginPath();
@@ -755,7 +796,7 @@
           ctx.strokeStyle = isFocusedRed ? "#fde047" : "rgba(255,255,255,0.85)";
           ctx.stroke();
 
-          if (!isRed || isFocusedRed || isHover) {
+          if (!isRed || isFocusedRed || isDragging) {
             const tag = isFocusedRed ? `R #${redFocusOrdinal + 1}` : (isRed ? "R" : meta.label);
             ctx.font = "700 11px system-ui, sans-serif";
             const tw = ctx.measureText(tag).width;
@@ -807,9 +848,11 @@
         currentImg = null;
         hoverIdx = -1;
         draw();
+        updateCounts();
         renderFilmstrip();
         return;
       }
+      filmstripEl.children[currentIdx]?.classList.remove("current");
       currentIdx = idx;
       undoStack = [];
       hoverIdx = -1;
@@ -827,7 +870,8 @@
         }
       };
       img.src = it.image_url;
-      renderFilmstrip();
+      filmstripEl.children[idx].classList.add("current");
+      followSelection();
       updateCounts();
     }
 
@@ -947,7 +991,7 @@
       if (hit !== hoverIdx || loupeEnabled) {
         hoverIdx = hit;
         canvas.style.cursor = hit >= 0 ? "grab" : "crosshair";
-        draw();
+        if (loupeEnabled) draw();
       }
     });
 
@@ -956,7 +1000,7 @@
       if (dragIdx < 0 && (hoverIdx >= 0 || loupeEnabled)) {
         hoverIdx = -1;
         canvas.style.cursor = "crosshair";
-        draw();
+        if (loupeEnabled) draw();
       }
     });
 
@@ -1030,36 +1074,54 @@
       showToast(`📋 ${sourcePockets.length} Löcher kopiert – bei Bedarf kurz ziehen/scrollen & Space drücken!`);
     }
 
-    async function applyPocketsToSession() {
+    async function applyPocketsToSession(range = false) {
       const it = curItem();
       if (!it) return;
       const pockets = it.boxes.filter(b => b.cls === "pocket");
-      if (pockets.length < 6) {
+      if (pockets.length !== 6) {
         showToast(`Bitte erst alle 6 Löcher auf diesem Bild setzen (aktuell ${pockets.length}/6).`);
         return;
       }
-      lastPocketsClipboard = pockets.map(b => ({ ...b }));
-      await saveCurrent(false);
+      const payload = { id: it.id, pockets };
+      let target = "die gesamte Kameraserie";
+      if (range) {
+        const first = document.getElementById("pocket-first").valueAsNumber;
+        const last = document.getElementById("pocket-last").valueAsNumber;
+        if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first) {
+          showToast("Bitte gültige Frame-Nummern von klein nach groß eingeben.");
+          return;
+        }
+        const count = items.filter(x => first <= x.frame_number && x.frame_number <= last).length;
+        if (!count || last > Math.max(...items.map(x => x.frame_number))) {
+          showToast("Bereich prüfen – keine Bilder oder Ende außerhalb der Liste.");
+          return;
+        }
+        target = "Frame " + first + " bis " + last + " (" + count + " Bilder, serienübergreifend)";
+        Object.assign(payload, { first, last });
+      }
+      if (!confirm("Die 6 Löcher von Frame " + it.frame_number + " auf " + target + " übertragen? Kugeln und Bestätigungen bleiben erhalten.")) return;
       const res = await fetch("/api/yolo-label/apply-pockets-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: it.id, pockets }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
         alert(data.detail || "Übertragen fehlgeschlagen");
         return;
       }
-      const updatedSet = new Set(data.updated_ids || []);
-      items.forEach(item => {
+      const updatedSet = new Set(data.updated_ids);
+      lastPocketsClipboard = data.pockets;
+      for (const item of items) {
         if (updatedSet.has(item.id)) {
-          item.boxes = item.boxes.filter(b => b.cls !== "pocket").concat(pockets.map(p => ({ ...p })));
+          item.boxes = item.boxes.filter(b => b.cls !== "pocket").concat(data.pockets.map(p => ({ ...p })));
         }
-      });
+      }
+      if (updatedSet.has(curItem()?.id)) hoverIdx = -1;
       updateBadges();
       renderFilmstrip();
       draw();
-      showToast(`⚡ 6 Löcher auf alle ${data.updated_count} Bilder dieser Kamera-Serie übertragen!`);
+      showToast("6 Löcher übertragen auf " + data.updated_count + " Bilder.");
     }
 
     function jumpToNextWithoutPockets() {
@@ -1092,6 +1154,11 @@
       updateBadges();
       renderFilmstrip();
       draw();
+      if (advance && reviewRanges.length) {
+        if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1);
+        else showToast("Ende der Prüfliste");
+        return;
+      }
       if (advance) {
         if (activeClass === "pocket") {
           const nextNoPocket = items.findIndex((x, i) => i > currentIdx && countPockets(x) < 6);
@@ -1106,10 +1173,17 @@
       }
     }
 
-    async function captureOne(selectNew = true) {
-      const res = await fetch("/api/yolo-label/capture", { method: "POST" });
-      if (!res.ok) return;
+    async function captureOne(selectNew = true, auto = false) {
+      const filter = auto && document.getElementById("hard-only").checked;
+      const res = await fetch("/api/yolo-label/capture?hard_only=" + filter, { method: "POST" });
+      if (!res.ok) {
+        btnAutoCap.title = "Aufnahme fehlgeschlagen";
+        return;
+      }
       const data = await res.json();
+      btnAutoCap.title = data.skipped || "Frame gespeichert";
+      if (data.skipped) return;
+      data.item.frame_number ??= (items.at(-1)?.frame_number ?? 0) + 1;
       items.push(data.item);
       updateBadges();
       renderFilmstrip();
@@ -1119,13 +1193,28 @@
     }
 
     async function deleteCurrent() {
+      if (reviewRanges.length) return;
       const it = curItem();
       if (!it) return;
       await fetch(`/api/yolo-label/item/${encodeURIComponent(it.id)}`, { method: "DELETE" });
       items.splice(currentIdx, 1);
+      renderFilmstrip();
       updateBadges();
       if (items.length === 0) selectIndex(-1);
       else selectIndex(Math.min(currentIdx, items.length - 1));
+    }
+
+    // A review link only narrows navigation. Original IDs and annotations stay intact.
+    const reviewRanges = (new URLSearchParams(location.search).get("review") || "")
+      .split(",").filter(part => /^\d+(-\d+)?$/.test(part))
+      .map(part => part.split("-").map(Number));
+    const inReview = number => reviewRanges.some(([first, last = first]) =>
+      number >= first && number <= last);
+    if (reviewRanges.length) {
+      for (const id of ["capture", "autocap", "train", "delete", "apply-range",
+                        "apply-session", "autofill-pockets", "redetect"]) {
+        document.getElementById("btn-" + id).disabled = true;
+      }
     }
 
     async function loadItems(preserveSelection = false) {
@@ -1133,11 +1222,21 @@
       const res = await fetch("/api/yolo-label/items");
       const data = await res.json();
       items = data.items || [];
+      // Compatibility with a running server started before frame numbers were added.
+      items.forEach((item, i) => { item.frame_number ??= i + 1; });
+      if (reviewRanges.length) {
+        items = items.filter(item => inReview(item.frame_number));
+        const link = document.getElementById("review-back");
+        link.style.display = "inline";
+        link.textContent = "Prüfliste (" + items.length + ") · Alle Bilder anzeigen";
+      }
+      renderFilmstrip();
       updateBadges();
       if (data.custom_yolo_active) {
         modelBadge.textContent = data.custom_yolo_has_pockets
           ? "✓ Custom 2-Klassen YOLO (Kugeln + Löcher) AKTIV"
           : "✓ Custom RTX-4070 YOLO AKTIV";
+        if (data.snooker_colors_loaded) modelBadge.textContent += " + Snooker-Farb-KI";
         modelBadge.className = "badge active";
       } else {
         modelBadge.textContent = "Standard YOLO aktiv";
@@ -1149,11 +1248,12 @@
           selectIndex(idx >= 0 ? idx : 0);
         } else if (currentIdx < 0) {
           const firstOpen = items.findIndex(x => !x.verified);
-          selectIndex(firstOpen >= 0 ? firstOpen : 0);
+          selectIndex(!reviewRanges.length && firstOpen >= 0 ? firstOpen : 0);
         } else {
-          renderFilmstrip();
           draw();
         }
+      } else {
+        selectIndex(-1);
       }
       if (data.train_status && data.train_status.state && data.train_status.state !== "idle") {
         renderTrainStatus(data.train_status);
@@ -1169,15 +1269,9 @@
       const pct = Math.max(0, Math.min(100, Number(st.progress || 0)));
       trainFill.style.width = pct + "%";
       trainPct.textContent = Math.round(pct) + "%";
-      if (st.state === "done") {
-        if (st.pockets_filled !== undefined) {
-          if (fromPolling) loadItems(true);
-        } else {
-          modelBadge.textContent = st.has_pockets
-            ? "✓ Custom 2-Klassen YOLO (Kugeln + Löcher) AKTIV"
-            : "✓ Custom RTX-4070 YOLO AKTIV";
-          modelBadge.className = "badge active";
-        }
+      if (fromPolling && st.pockets_filled !== undefined) loadItems(true);
+      if (fromPolling && st.snooker_colors_loaded && !modelBadge.textContent.includes("Farb-KI")) {
+        modelBadge.textContent += " + Snooker-Farb-KI";
       }
     }
 
@@ -1240,6 +1334,7 @@
     };
 
     document.getElementById("btn-capture").onclick = () => captureOne(true);
+    document.getElementById("hard-only").onchange = ev => ev.target.blur();
     btnAutoCap.onclick = () => {
       if (autoCapTimer) {
         clearInterval(autoCapTimer);
@@ -1247,8 +1342,8 @@
         btnAutoCap.classList.remove("recording");
         btnAutoCap.textContent = "⏺ Auto-Capture (2.5s)";
       } else {
-        captureOne(currentIdx < 0);
-        autoCapTimer = setInterval(() => captureOne(false), 2500);
+        captureOne(currentIdx < 0, true);
+        autoCapTimer = setInterval(() => captureOne(false, true), 2500);
         btnAutoCap.classList.add("recording");
         btnAutoCap.textContent = "⏹ Auto-Capture stoppen";
       }
@@ -1257,7 +1352,8 @@
     document.getElementById("btn-prev").onclick = (ev) => { ev.currentTarget.blur(); if (currentIdx > 0) selectIndex(currentIdx - 1); };
     document.getElementById("btn-next").onclick = (ev) => { ev.currentTarget.blur(); if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1); };
     document.getElementById("btn-copy-pockets").onclick = (ev) => { ev.currentTarget.blur(); copyPocketsFromPrevious(); };
-    document.getElementById("btn-apply-session").onclick = (ev) => { ev.currentTarget.blur(); applyPocketsToSession(); };
+    document.getElementById("btn-apply-range").onclick = (ev) => { ev.currentTarget.blur(); applyPocketsToSession(true).catch(e => alert(e.message)); };
+    document.getElementById("btn-apply-session").onclick = (ev) => { ev.currentTarget.blur(); applyPocketsToSession().catch(e => alert(e.message)); };
     document.getElementById("btn-next-nopocket").onclick = (ev) => { ev.currentTarget.blur(); jumpToNextWithoutPockets(); };
     document.getElementById("btn-autofill-pockets").onclick = async (ev) => {
       ev.currentTarget.blur();
@@ -1280,6 +1376,64 @@
       updateBadges();
     };
     document.getElementById("btn-delete").onclick = () => deleteCurrent();
+    const redetect = document.getElementById("btn-redetect");
+    const result = document.getElementById("redetect-result");
+    const panel = document.getElementById("redetect-panel");
+    const startFrame = document.getElementById("detect-start");
+    const submitDetection = document.getElementById("detect-submit");
+    const targetsForDetection = () => items.filter(it => !it.verified && it.frame_number >= startFrame.valueAsNumber);
+    function showTargetCount() {
+      const targets = targetsForDetection();
+      submitDetection.disabled = !targets.length || !startFrame.validity.valid;
+      document.getElementById("detect-count").textContent = submitDetection.disabled
+        ? "Keine offenen Frames in diesem Bereich."
+        : targets.length + " offene Frames ab Frame " + targets[0].frame_number;
+    }
+    startFrame.oninput = showTargetCount;
+    document.getElementById("detect-cancel").onclick = () => panel.close();
+    redetect.onclick = () => {
+      const first = items.find(it => !it.verified);
+      startFrame.value = first?.frame_number ?? 1;
+      showTargetCount();
+      panel.showModal();
+      startFrame.select();
+    };
+    document.getElementById("detect-form").onsubmit = async ev => {
+      ev.preventDefault();
+      const targets = targetsForDetection();
+      if (!targets.length || redetect.disabled) return;
+      panel.close();
+      redetect.textContent = "Erkennung läuft …";
+      const before = new Map(targets.map(it => [it.id, JSON.stringify(it.boxes)]));
+      redetect.disabled = true;
+      result.textContent = "Erkenne " + targets.length + " Frames …";
+      try {
+        const res = await fetch("/api/yolo-label/redetect", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify([...before.keys()])
+        });
+        if (res.status === 404 || res.status === 405) throw Error("Bitte den Tracker für die neue Funktion einmal neu starten.");
+        const data = await res.json();
+        if (!res.ok) throw Error(data.detail || "Neuerkennung fehlgeschlagen.");
+        let changed = 0;
+        for (const it of items) {
+          const boxes = data.updates[it.id];
+          if (!boxes || it.verified || JSON.stringify(it.boxes) !== before.get(it.id)) continue;
+          it.boxes = boxes;
+          if (it === curItem()) { undoStack = []; hoverIdx = -1; redFocusOrdinal = -1; }
+          changed++;
+        }
+        renderFilmstrip();
+        draw();
+        result.textContent = changed + " neu erkannt · " + (targets.length - changed) + " übersprungen";
+      } catch (e) {
+        result.textContent = e.message;
+      } finally {
+        redetect.textContent = "Offene Frames neu erkennen";
+        redetect.disabled = false;
+      }
+    };
+
     document.getElementById("btn-train").onclick = async () => {
       const verified = items.filter(i => i.verified).length;
       if (verified < 8) {
@@ -1298,6 +1452,7 @@
     };
 
     window.addEventListener("keydown", ev => {
+      if (panel.open) return;
       if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
       const k = ev.key.toLowerCase();
       const byKey = CLASSES.find(c => c.key === k)
@@ -1351,8 +1506,10 @@
         ev.preventDefault();
         saveCurrent(true);
       } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
         if (currentIdx > 0) selectIndex(currentIdx - 1);
       } else if (ev.key === "ArrowRight") {
+        ev.preventDefault();
         if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1);
       } else if (k === "z") {
         document.getElementById("btn-undo").click();

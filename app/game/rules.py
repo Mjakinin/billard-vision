@@ -179,12 +179,37 @@ def pool(state, balls, remaining, shooter):
             remaining[b] -= 1
             board["pottedBalls"].append(b)
     if "eight_8" in balls:
-        lost = not group or left > 0 or "white" in balls
+        own_remaining = left if group else 7
+        lost_early = (not group) or (left > 0)
+        lost_with_white = "white" in balls
+        lost = lost_early or lost_with_white
         winner = 1 - shooter if lost else shooter
+        loser_name = teams[shooter]["name"]
+        winner_name = teams[winner]["name"]
         board["winnerTeamIdx"] = winner
         teams[winner]["wins"] += 1
-        board["winReason"] = teams[winner]["name"] + " gewinnt das Rack"
-        return Decision(False, "Schwarz zu früh oder mit Weiß" if lost else "", board["winReason"])
+        if lost_early:
+            board["loserTeamIdx"] = shooter
+            board["lossType"] = "early_eight"
+            board["winReason"] = (
+                f"{loser_name} hat die 8 Schwarz zu früh gelocht "
+                f"({own_remaining} eigene übrig) – direkt verloren! Sieg geht an {winner_name}."
+            )
+            foul_txt = f"8 zu früh gelocht ({own_remaining} eigene übrig) – direkt verloren"
+        elif lost_with_white:
+            board["loserTeamIdx"] = shooter
+            board["lossType"] = "eight_with_white"
+            board["winReason"] = (
+                f"{loser_name} hat die 8 zusammen mit Weiß gelocht – direkt verloren! "
+                f"Sieg geht an {winner_name}."
+            )
+            foul_txt = "8 mit Weiß gelocht – direkt verloren"
+        else:
+            board["loserTeamIdx"] = None
+            board["lossType"] = ""
+            board["winReason"] = f"{winner_name} locht die 8 Schwarz sauber ein und gewinnt das Rack!"
+            foul_txt = ""
+        return Decision(False, foul_txt, board["winReason"])
     foul = "Ball in Hand" if "white" in balls else ""
     if not foul and group and groups - {group}:
         foul = "Gegnerische Kugel gelocht"
@@ -228,7 +253,8 @@ def start_rack(state, mode, counts):
         teams = [dict(id=i, name=t.get("name", f"Team {i+1}"), group=None, wins=t.get("wins", 0))
                  for i, t in enumerate(previous or [{}, {}])]
         state["pool8State"] = dict(teams=teams, activeTeamIdx=0, winnerTeamIdx=None,
-                                   winReason="", pottedBalls=[k for k in cap if not remaining[k] and k != "white"])
+                                   loserTeamIdx=None, lossType="", winReason="",
+                                   pottedBalls=[k for k in cap if not remaining[k] and k != "white"])
 
 
 def event_points(event: dict, foul_mode: str = "easy") -> int:

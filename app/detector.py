@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import math
+import os
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -9,6 +11,7 @@ import cv2
 import numpy as np
 
 from app.calibration import TableCalibrator
+from app.snooker_colors import COLORS, SnookerColors, crop
 from app.classifier import (
     BallAppearance,
     extract_ball_appearance,
@@ -1330,15 +1333,11 @@ class CustomBallClassifierNN:
 
 
 class CustomWarpedYOLODetector:
-    """
-    User-trained custom YOLO detector running directly on the 1000x520 warped overhead table
-    (models/yolo_maxim_snooker.pt) with native 8-class Snooker ball detection on RTX GPU!
-    Eliminates foreign-model cluster heuristics, rail/pocket false positives, and empty-cloth gaps.
-    """
+    """Detect balls and pockets on the rectified table. Supports legacy colour YOLOs."""
 
-    SNOOKER_CLASSES = ("white", "red", "yellow", "green", "brown", "blue", "pink", "black")
-
-    def __init__(self, weights_path: Path, conf_threshold: float = 0.28) -> None:
+    def __init__(self, weights_path: Path, conf_threshold: float = 0.28, *, use_colors: bool = True) -> None:
+        self.use_colors = use_colors
+        self.color_model: Optional[SnookerColors] = None
         self.weights_path = weights_path
         self.conf_threshold = conf_threshold
         self._model = None
@@ -1357,6 +1356,7 @@ class CustomWarpedYOLODetector:
         self.has_pocket_class = False
         self.is_universal_ball_model = False
         self.latest_yolo_pockets = []
+        self.color_model = None
         self.error = None
         if not self.weights_path.exists():
             return False
@@ -1378,6 +1378,13 @@ class CustomWarpedYOLODetector:
                 ("ball" in lower_names or "balls" in lower_names)
                 and lower_names.issubset({"ball", "balls", "pocket", "pockets"})
             ) or (len(names) == 1 and "0" in lower_names)
+            path = self.weights_path.with_name("snooker_colors.npz")
+            if (self.is_universal_ball_model and self.use_colors and path.exists()
+                    and os.getenv("VISION_SNOOKER_COLORS", "1") != "0"):
+                try:
+                    self.color_model = SnookerColors(path)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("Using classic Snooker colours: %s", exc)
             self.available = True
             return True
         except Exception as exc:
@@ -1398,10 +1405,12 @@ class CustomWarpedYOLODetector:
         config = calibrator.config
         wh, ww = warped_frame.shape[:2]
         names = getattr(self._model, "names", {}) or {}
-        lower_names = {str(v).lower() for v in names.values()}
-        is_single_ball_cls = ("ball" in lower_names) or ("balls" in lower_names) or (len(names) == 1 and "0" in lower_names)
+        is_single_ball_cls = self.is_universal_ball_model
         # For 1-class / 2-class universal ball(+pocket) detector use clean conf directly; for 8-class model fuse split classes
         raw_conf = self.conf_threshold if is_single_ball_cls else min(0.12, self.conf_threshold * 0.5)
+        check_dark_pair = game_mode == "snooker" and is_single_ball_cls and self.color_model is not None
+        if check_dark_pair:
+            raw_conf = min(raw_conf, .12)
         results = self._model.predict(
             warped_frame,
             imgsz=1024,
@@ -1414,10 +1423,11 @@ class CustomWarpedYOLODetector:
         if not results or results[0].boxes is None or len(results[0].boxes) == 0:
             return [], []
 
-        boxes = results[0].boxes
-        xyxy = boxes.xyxy.cpu().numpy()
-        confs = boxes.conf.cpu().numpy()
-        cls_ids = boxes.cls.cpu().numpy().astype(int)
+        # Transfer boxes once, including confidence and class.
+        boxes = results[0].boxes.cpu()
+        xyxy = boxes.xyxy.numpy()
+        confs = boxes.conf.numpy()
+        cls_ids = boxes.cls.numpy().astype(int)
 
         lab_w = lab_frame if lab_frame is not None else cv2.cvtColor(warped_frame, cv2.COLOR_BGR2LAB)
         hsv_w = cv2.cvtColor(warped_frame, cv2.COLOR_BGR2HSV)
@@ -1438,11 +1448,19 @@ class CustomWarpedYOLODetector:
                     pr = float(np.clip(0.25 * ((x2 - x1) + (y2 - y1)), 14.0, 34.0))
                     self.latest_yolo_pockets.append((wx, wy, pr, conf))
                 continue
-            if not is_single_ball_cls and cname not in self.SNOOKER_CLASSES:
-                continue
-            if not (m - 8 <= wx <= ww - m + 8 and m - 8 <= wy <= wh - m + 8):
+            if not is_single_ball_cls and cname not in COLORS:
                 continue
             rad = float(np.clip(0.25 * ((x2 - x1) + (y2 - y1)), 8.0, 22.0))
+            if not (m - 8 <= wx <= ww - m + 8 and m - 8 <= wy <= wh - m + 8):
+                # An off-centre table can put a playable lip beyond the nominal margin.
+                # Require the centre to be on the cloth side, then still check the drop below.
+                if not (game_mode == "snooker" and self.has_pocket_class and conf >= .80
+                        and rad >= 13.8 and any(
+                            math.hypot(wx - p.x, wy - p.y) <= 2.2 * p.radius
+                            and (wx - p.x) * (ww / 2 - p.x) + (wy - p.y) * (wh / 2 - p.y) > 0
+                            for p in config.pockets
+                        )):
+                    continue
             if game_mode == "pyramid":
                 # 68mm Russian Pyramid balls stacked in a corner pocket protrude to ~0.95*R,
                 # while playable jaw-hanging balls sit at >= 1.0*R (e.g. 18.8px vs 19.9px at R=19.7).
@@ -1495,9 +1513,16 @@ class CustomWarpedYOLODetector:
 
         balls: List[DetectedBall] = []
         apps: List[BallAppearance] = []
-        for cl in clusters:
+        model = self.color_model if game_mode == "snooker" else None
+        if model is not None and clusters:
+            learned = model.predict([
+                crop(warped_frame, round(cl["x"], 1), round(cl["y"], 1), round(cl["r"], 1))
+                for cl in clusters
+            ])
+        for index, cl in enumerate(clusters):
             total_conf = float(cl["total_conf"])
-            if total_conf < self.conf_threshold:
+            weak = total_conf < self.conf_threshold
+            if weak and not check_dark_pair:
                 continue
             wx = float(cl["x"])
             wy = float(cl["y"])
@@ -1510,6 +1535,8 @@ class CustomWarpedYOLODetector:
                 if hand_mask[iy, ix] > 0 and total_conf < 0.72:
                     continue
 
+            if weak and not any(b.color == "white" and 18 <= math.hypot(b.x-wx, b.y-wy) <= 35 for b in balls):
+                continue
             rcx, rcy = calibrator.warped_to_raw(wx, wy)
             rx2, ry2 = calibrator.warped_to_raw(wx + rad, wy)
             raw_r = float(np.clip(math.hypot(rx2 - rcx, ry2 - rcy), 5.0, 32.0))
@@ -1524,13 +1551,18 @@ class CustomWarpedYOLODetector:
                 det_conf=min(0.99, total_conf),
             )
             app_probs = score_ball_probs(app, game_mode, config)
-            if is_single_ball_cls or game_mode != "snooker":
+            if model is not None:
+                probs = {
+                    name: (1 - model.mix) * app_probs.get(name, 0.) + model.mix * float(score)
+                    for name, score in zip(COLORS, learned[index])
+                }
+            elif is_single_ball_cls or game_mode != "snooker":
                 probs = app_probs
             else:
                 y_sum = max(1e-6, float(sum(cs.values())))
                 probs = {}
                 tot = 0.0
-                for k in self.SNOOKER_CLASSES:
+                for k in COLORS:
                     y_p = float(cs.get(k, 0.0)) / y_sum
                     a_p = float(app_probs.get(k, 1e-4))
                     val = 0.72 * a_p + 0.28 * y_p
@@ -1538,6 +1570,20 @@ class CustomWarpedYOLODetector:
                     tot += val
                 probs = {k: round(v / tot, 5) for k, v in probs.items()}
             top_c, top_p = _top_class(probs)
+            # When the cue touches a dark ball, compare it to a separately
+            # detected black. Keep low-confidence boxes out of normal play.
+            if check_dark_pair and top_c == "black" and any(b.color == "black" for b in balls):
+                black = next(b for b in balls if b.color == "black")
+                if (not any(b.color == "blue" for b in balls)
+                        and any(b.color == "white" and 18 <= math.hypot(b.x-wx, b.y-wy) <= 35 for b in balls)):
+                    patch = crop(warped_frame, wx, wy, rad)
+                    reference = crop(warped_frame, black.x, black.y, black.radius)
+                    if (patch[:, :, 0].max() > 55
+                            and np.median(patch[:, :, 0]) >= np.median(reference[:, :, 0]) + 9):
+                        probs["blue"], probs["black"] = probs["black"], probs["blue"]
+                        top_c, top_p = _top_class(probs)
+            if weak and top_c != "blue":
+                continue
             lbl, cat = label_and_category(top_c)
             balls.append(
                 DetectedBall(
@@ -1605,6 +1651,7 @@ class DetectorManager:
             "backend": self.backend,
             "device": device,
             "detect_ms": round(self.last_detect_ms, 1),
+            "snooker_colors_loaded": self.custom_yolo_snooker.color_model is not None,
             "custom_cls_active": self.ball_cls_nn.available,
             "custom_cls_classes": len(self.ball_cls_nn.classes),
             "custom_yolo_snooker_active": self.custom_yolo_snooker.available,

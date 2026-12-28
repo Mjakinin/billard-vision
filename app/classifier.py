@@ -547,6 +547,7 @@ def auto_detect_game_mode(
 
     n_pure_white = 0
     n_stripes = 0
+    n_deep_reds = 0
     n_solid_reds = 0
     n_pool_exclusive = 0  # orange or purple
     n_snooker_pink = 0
@@ -565,6 +566,12 @@ def auto_detect_game_mode(
         if (app.white_ratio >= 0.60 and eff_cr < 0.20 and app.black_ratio < 0.30) or is_warm_ivory_white:
             n_pure_white += 1
             continue
+
+        # Glare on pink and yellow can resemble stripes. Pool has only one
+        # solid red and one maroon, so repeated saturated reds carry more weight.
+        if (app.white_ratio < .15 and app.color_ratio >= .40 and app.color_s >= 95
+                and (app.color_h <= 5 or app.color_h >= 175)):
+            n_deep_reds += 1
 
         # True striped pool ball: significant white area AND significant non-black color area
         if 0.17 <= app.white_ratio <= 0.72 and app.color_ratio >= 0.28 and app.black_ratio < 0.35:
@@ -598,14 +605,16 @@ def auto_detect_game_mode(
         )
 
     # 2. Snooker: > 16 balls OR >= 3 solid reds with almost no stripes
-    if n_total > 16 or (n_solid_reds >= 3 and n_stripes <= 1):
+    if (n_total > 16 or (n_solid_reds >= 3 and n_stripes <= 1)
+            or (n_deep_reds >= 4 and n_stripes <= 2)):
+        n_solid_reds = max(n_solid_reds, n_deep_reds)
         conf = min(0.99, 0.80 + 0.03 * n_solid_reds)
         return GameModeReport(
             selected="auto",
             active="snooker",
             auto_detected=True,
             confidence=round(conf, 2),
-            reason=f"Snooker erkannt ({n_solid_reds} Rote, {n_snooker_pink} Pink, {n_stripes} Halbe)",
+            reason="Snooker erkannt",
         )
 
     # 3. 8-Ball Pool: >= 2 striped balls OR >= 2 pool-exclusive colors (orange/purple) with few reds
@@ -626,7 +635,7 @@ def auto_detect_game_mode(
             active="snooker",
             auto_detected=True,
             confidence=0.90,
-            reason=f"Snooker erkannt (Pink, {n_solid_reds} Rote, 0 Halbe)",
+            reason="Snooker erkannt (Pink)",
         )
 
     # 5. Best-guess ("am ehesten") when a cue ball + at least 3 object balls are visible

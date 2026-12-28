@@ -287,7 +287,7 @@ def test_manual_correction_unpauses_after_unclear_inventory(tmp_path):
     session = GameSession(pipe, MatchStateStore(tmp_path / "manual.json"), lambda: None)
     session.lock(dict(GAME_INVENTORIES["snooker"], red=10))
     pipe.tracker._current_positions = lambda: [("white", 100.0, 200.0)]  # Missing balls -> unclear!
-    with pytest.raises(ValueError, match="Bestand unklar"):
+    with pytest.raises(ValueError, match="Fehlt|Zu viel"):
         session.score("bad", [], source="camera")
     pipe.set_paused(True)
     session.review = "Bestand unklar"
@@ -1169,3 +1169,127 @@ def test_pyramid_forgotten_respot_does_not_trigger_unclear_inventory(tmp_path):
     assert store.state["rack"]["offTable"] == ["pyramid_white", "pyramid_white"]
 
 
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_slow_trailing_white_after_red(returns):
+    from app.calibration import TableCalibrator
+    from app.models import DetectedBall, TableHealth
+    from app.tracker import ShotAndPocketTracker
+
+    tr = ShotAndPocketTracker()
+    tr.require_cue = True
+    tr.assigner.lock({"white": 1, "red": 2})
+    cfg = TableCalibrator().config
+    image = np.zeros((520, 1000, 3), np.uint8)
+
+    def ball(col, x, y):
+        return DetectedBall(color=col, x=x, y=y, radius=14, confidence=.99,
+                            class_probs={col: .99}, white_ratio=.95 if col == "white" else .01)
+
+    events = []
+    for i in range(110):
+        balls = [ball("red", 720, 280)]
+        if i < 19:
+            balls.append(ball("red", 500, max(59, 120 - max(0, i-14)*16)))
+        if i < 60:
+            y = max(105, 240 - max(0, i-11)*24) - max(0, i-17)
+            balls.append(ball("white", 500, y))
+        elif returns and i >= 67:
+            balls.append(ball("white", 500, 64))
+        _, emitted = tr.update(image, balls, cfg, TableHealth(), frame_time=i / 20)
+        if i < 67:
+            assert not any(e.type in ("ball_potted", "shot_ended") for e in emitted)
+        events.extend(emitted)
+    ends = [e for e in events if e.type == "shot_ended"]
+    assert len(ends) == 1
+    assert ends[0].foul_occurred == (not returns)
+    assert sorted(e.ball for e in events if e.type == "ball_potted") == (
+        ["red"] if returns else ["red", "white"]
+    )
+
+
+def test_final_table_cancels_spurious_scratch(tmp_path):
+    from app.game.session import GameSession
+    from app.models import VisionEvent
+    from app.pipeline import VisionPipeline
+    from app.server import MatchStateStore
+
+    pipe = VisionPipeline()
+    pipe.source.mode = "stream"
+    pipe.tracker.require_cue = True
+    session = GameSession(pipe, MatchStateStore(tmp_path / "scratch.json"), lambda: None)
+    session.lock({"white": 1, "red": 2, "black": 1})
+    table = [("white", 120, 200), ("black", 300, 240), ("red", 480, 200)]
+    pipe.tracker._shot_start_positions = table + [("red", 490, 90)]
+    pipe.tracker._current_positions = lambda: table
+    events = session.observe([
+        VisionEvent(type="ball_potted", shot_id="s", ball="red"),
+        VisionEvent(type="ball_potted", shot_id="s", ball="white", is_foul=True),
+        VisionEvent(type="shot_ended", shot_id="s", potted_count=2, foul_occurred=True),
+    ])
+    assert [e.ball for e in events if e.type == "ball_potted"] == ["red"]
+    assert events[-1].potted_count == 1 and not events[-1].foul_occurred
+    assert session.rack["remaining"]["red"] == 1 and not pipe.paused
+
+
+@pytest.mark.parametrize("mode", ["snooker", "8ball", "pyramid"])
+@pytest.mark.parametrize("full", [False, True])
+def test_clear_view_required_after_interruption(mode, full, monkeypatch):
+    from app.calibration import TableCalibrator
+    from app.models import TableHealth
+    from app.tracker import ShotAndPocketTracker
+
+    tr = ShotAndPocketTracker(game_mode=mode)
+    tr.require_cue = True
+    tr.state = "SETTLING"
+    cfg = TableCalibrator().config
+    image = np.zeros((520, 1000, 3), np.uint8)
+    calls = []
+    monkeypatch.setattr(tr, "_evaluate_settled_shot",
+                        lambda config, post_table_clear: calls.append(post_table_clear) or [])
+
+    def tick(i, blocked):
+        health = TableHealth(level="ok", visible_pockets=6, hand_detected=blocked,
+                             obstructed=full and blocked)
+        return tr.update(image, [], cfg, health, frame_time=i / 10)[1]
+
+    for i in range(40):
+        tick(i, i < 35 or i == 38)
+    assert not calls
+    for i in range(40, 46):
+        tick(i, False)
+    assert calls == [True]
+
+    tr.state = "SHOT_IN_PROGRESS"
+    events = [e for i in range(46, 167) for e in tick(i, True)]
+    assert not events
+    assert tr.state == "SHOT_IN_PROGRESS" and calls == [True]
+    for i in range(167, 195):
+        tick(i, False)
+    assert calls == [True, True]
+
+
+def test_missing_colour_repeats_without_altering_inventory():
+    from types import SimpleNamespace
+    from app.game.session import GameSession
+
+    rack = dict(id="r1", mode="snooker", remaining=dict(blue=1, white=1, red=5, yellow=0))
+    store = SimpleNamespace(state=dict(rack=rack, snookerState=dict(endgameIdx=0)))
+    pipe = SimpleNamespace(tracker=SimpleNamespace(), camera_enabled=True, source=SimpleNamespace(mode="stream"))
+    notes = []
+    session = GameSession(pipe, store, lambda: notes.append(session.missing.copy()))
+    original = deepcopy(store.state)
+    for t in (0, 1, 2, 3):
+        session.check_visibility({"white": 1}, t != 1, t)
+    assert not notes
+    session.check_visibility({"white": 1}, True, 4)
+    session.check_visibility({"white": 1, "blue": 1}, True, 5)
+    session.check_visibility({"white": 1, "blue": 1}, True, 5.5)
+    session.check_visibility({"red": 5}, True, 6)
+    session.check_visibility({"red": 5}, True, 8)
+    assert notes == [{"blue"}, set(), {"blue"}]
+    assert store.state == original
+    rack["remaining"]["blue"] = 0
+    session.check_visibility({"red": 5}, True, 9)
+    assert notes[-1] == set()
