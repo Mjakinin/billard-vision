@@ -643,6 +643,43 @@ input:focus-visible {
   color: var(--text);
 }
 
+
+/* Full-screen cue on TV, independent of the scrolling score list. */
+.play-signal {
+  --signal: #ff374d;
+  --edge: clamp(5px, 1.45vmin, 20px);
+  position: fixed;
+  inset: 0;
+  z-index: 3100;
+  pointer-events: none;
+  border: var(--edge) solid var(--signal);
+  box-shadow: inset 0 0 3vmin color-mix(in srgb, var(--signal) 45%, transparent);
+  text-align: center;
+}
+
+.play-signal[data-signal="go"] { --signal: #38f294; }
+.play-signal[data-signal="wait"] { --signal: #ffe15a; }
+.play-signal[data-signal="hold"] { --signal: #ff923d; }
+
+.play-signal span {
+  display: inline-block;
+  max-width: 94%;
+  padding: 0 1.3em .35em;
+  border-radius: 0 0 1em 1em;
+  color: #080f11;
+  background: var(--signal);
+  font-size: clamp(.9rem, 2.15vmin, 1.75rem);
+  line-height: 1.2;
+  font-weight: 900;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.play-signal:not([hidden]) + .app-page {
+  padding-top: clamp(32px, 5vmin, 66px);
+}
+
 .turn-shot-status {
   font-size: 0.8rem;
   font-weight: 800;
@@ -1950,14 +1987,6 @@ input:focus-visible {
   animation: reviewPulse 1.8s ease-in-out infinite;
 }
 
-.rack-resume-btn {
-  background: linear-gradient(135deg, #f4b942, #e5931c);
-  color: #161108;
-  border-color: #ffd378;
-  font-weight: 900;
-  white-space: nowrap;
-}
-
 .rack-ball-tray {
   display: flex;
   align-items: center;
@@ -2428,7 +2457,6 @@ body.is-viewer-mode .pool8-manual-actions,
 body.is-viewer-mode [data-respot-dismiss],
 body.is-viewer-mode [data-winner-next],
 body.is-viewer-mode [data-champion-new-game],
-body.is-viewer-mode [data-review-resume],
 body.is-viewer-mode [data-preview-autodetect],
 body.is-viewer-mode .log-item-actions {
   display: none !important;

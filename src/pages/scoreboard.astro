@@ -27,6 +27,9 @@ import "../styles/global.css";
     <title>Scoreboard | Snooker Scoreboard</title>
   </head>
   <body>
+    <div class="play-signal" data-play-signal role="status" aria-atomic="true" hidden>
+      <span></span>
+    </div>
     <div class="page-shell app-page">
       <nav class="site-nav" aria-label="Hauptnavigation">
         <div class="nav-left">
@@ -314,7 +317,6 @@ import "../styles/global.css";
                 <span class="turn-info" data-rack-info aria-live="polite"></span>
                 <div class="rack-ball-tray" data-rack-visual></div>
               </div>
-              <button type="button" class="turn-btn rack-resume-btn" data-review-resume hidden>▶ Ignorieren &amp; Weiter</button>
             </div>
 
             <!-- Active Player / Team Turn Bar -->

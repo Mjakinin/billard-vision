@@ -145,6 +145,8 @@ const turnBannerEl = document.querySelector("[data-turn-banner]");
 const turnEyebrowEl = document.querySelector("[data-turn-eyebrow]");
 const activePlayerNameEl = document.querySelector("[data-active-player-name]");
 const turnBreakPillEl = document.querySelector("[data-turn-break-pill]");
+const playSignalEl = document.querySelector("[data-play-signal]");
+const playSignalText = playSignalEl.querySelector("span");
 const shotIndicatorEl = document.querySelector("[data-shot-indicator]");
 const pauseCameraBtn = document.querySelector("[data-pause-camera]");
 const undoTurnBtn = document.querySelector("[data-undo-turn]");
@@ -383,6 +385,7 @@ function renderViewerBadges() {
   renderCameraModeSwitch();
   renderViewerModeState();
   const isLiveNow = isViewerMode ? Boolean(socketConnected && viewerMatchLive) : socketConnected;
+  if (!isLiveNow || !cameraEnabled) clearPlaySignal();
   if (viewerBadgeEl) {
     viewerBadgeEl.hidden = !isViewerMode;
     if (viewerBadgeTextEl) {
@@ -943,11 +946,6 @@ function createMiniBallEl(ballKey, { large = false, potted = false, offTable = f
 }
 
 const rackPanel = document.querySelector("[data-rack-panel]");
-const reviewResumeBtn = document.querySelector("[data-review-resume]");
-reviewResumeBtn?.addEventListener("click", () => {
-  if (cameraPaused) toggleCameraPause();
-});
-
 function renderRack() {
   if (!rackPanel) return;
   rackPanel.hidden = !serverRules || !socketConnected || (!cameraEnabled && !lockedRack && !serverReview);
@@ -955,12 +953,11 @@ function renderRack() {
   const infoEl = rackPanel.querySelector("[data-rack-info]");
   const isReview = Boolean(serverReview);
   rackPanel.classList.toggle("is-review-alert", isReview);
-  if (reviewResumeBtn) reviewResumeBtn.hidden = !(isReview || cameraPaused);
 
   if (rackVisualEl) rackVisualEl.replaceChildren();
 
   if (isReview) {
-    infoEl.textContent = `⚠️ ${serverReview} (unten manuell buchen oder weiter)`;
+    infoEl.textContent = `⚠️ ${serverReview}`;
     return;
   }
   if (lockedRack) {
@@ -1044,6 +1041,7 @@ function applyRemoteMatchState(msg) {
   if (!msg?.state || (!msg.initial && msg.version < matchVersion)) return;
   if (msg.initial) serverRules = Boolean(msg.server_rules);
   matchVersion = msg.version;
+  if (lockedRack?.id !== msg.state.rack?.id) cameraNotes = [];
   lockedRack = msg.state.rack || null;
   if (typeof msg.review === "string") serverReview = msg.review;
   if (msg.game_mode_report) autoModeReport = msg.game_mode_report;
@@ -2423,7 +2421,7 @@ function renderPauseButton() {
   if (!pauseCameraBtn) return;
   pauseCameraBtn.classList.toggle("is-paused", cameraPaused);
   pauseCameraBtn.setAttribute("aria-pressed", String(cameraPaused));
-  pauseCameraBtn.textContent = cameraPaused ? "▶ Weiter (Aktivieren)" : "✋ Pause (Hand)";
+  pauseCameraBtn.textContent = cameraPaused ? "▶ Pause beenden" : "✋ Pause (Hand)";
 }
 
 function toggleCameraPause() {
@@ -2785,11 +2783,18 @@ function groupEventsByTurn(modeEvents) {
   return groups;
 }
 
+let cameraNotes = [];
 function renderEventLog() {
   logListEl.replaceChildren();
+  for (const note of cameraNotes) {
+    const row = document.createElement("li");
+    row.className = "log-item";
+    row.textContent = note;
+    logListEl.append(row);
+  }
   const modeEvents = events.filter((ev) => !ev.gameMode || ev.gameMode === gameMode);
   const turnGroups = groupEventsByTurn(modeEvents);
-  logEmptyEl.hidden = turnGroups.length > 0;
+  logEmptyEl.hidden = turnGroups.length > 0 || cameraNotes.length > 0;
 
   turnGroups.slice(0, 60).forEach((group) => {
     const primary = group[0];
@@ -3245,7 +3250,58 @@ async function fetchVisionDetectorInfo() {
   }
 }
 
+let autoCamWasLive = false;
+async function autoShowLiveCamera() {
+  if (isViewerMode) return;
+  try {
+    const res = await fetch(`${getVisionHttpBase()}/api/state`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const live = data?.mode === "stream" && !data?.last_error && data?.camera_enabled !== false;
+    if (live && !autoCamWasLive) {
+      cameraEnabled = true;
+      previewOpen = true;
+      renderCameraModeSwitch();
+      updatePreviewStream();
+    }
+    autoCamWasLive = live;
+  } catch {
+    autoCamWasLive = false;
+  }
+}
+if (typeof window !== "undefined") {
+  setTimeout(autoShowLiveCamera, 1500);
+  setInterval(autoShowLiveCamera, 4000);
+}
+
+let signalTimer;
+function clearPlaySignal() {
+  clearTimeout(signalTimer);
+  playSignalEl.hidden = true;
+}
+
+function showPlaySignal(signal, message) {
+  clearTimeout(signalTimer);
+  if (!socketConnected || !cameraEnabled || (isViewerMode && !viewerMatchLive)) return clearPlaySignal();
+  if (!["stop", "wait", "hold", "go"].includes(signal)) return;
+  if (signal === "go") {
+    const player = activePlayerNameEl.textContent.trim();
+    message = player && player !== "—" ? `Frei · ${player}` : "Frei";
+  }
+  playSignalEl.dataset.signal = signal;
+  if (playSignalText.textContent !== message) playSignalText.textContent = message;
+  playSignalEl.hidden = false;
+  signalTimer = setTimeout(() => {
+    playSignalEl.dataset.signal = "stop";
+    playSignalText.textContent = "Kein aktuelles Kamerabild";
+  }, 2200);
+}
+
 function handleVisionEvent(msg) {
+  if (msg?.type === "play_signal") {
+    showPlaySignal(msg.signal, msg.message);
+    return;
+  }
   if (!msg || !msg.type || msg.type === "pong") return;
 
   if (msg.type === "viewer_count" && typeof msg.count === "number") {
@@ -3281,7 +3337,10 @@ function handleVisionEvent(msg) {
   }
 
   if (msg.type === "pause_state") {
-    if (msg.is_foul) shotIndicatorEl.hidden = true;
+    if (msg.is_foul) {
+      shotIndicatorEl.hidden = true;
+      if (!playSignalEl.hidden) showPlaySignal("hold", "Pause");
+    }
     cameraPaused = Boolean(msg.is_foul);
     if (!cameraPaused) serverReview = "";
     renderPauseButton();
@@ -3315,9 +3374,17 @@ function handleVisionEvent(msg) {
   }
 
   // Scoring belongs to the server. Vision events are only UI feedback.
-  if (msg.type === "shot_started") shotIndicatorEl.hidden = false;
+  if (msg.type === "shot_started") {
+    if (playSignalEl.hidden) shotIndicatorEl.hidden = false;
+    else showPlaySignal("stop", "Kugeln ausrollen lassen");
+  }
   if (msg.type === "shot_ended" || msg.type === "shot_cancelled") {
     shotIndicatorEl.hidden = true;
+    if (msg.requires_review) {
+      cameraNotes.unshift(new Date().toLocaleTimeString("de-DE") + " · " + msg.message);
+      cameraNotes.length = Math.min(cameraNotes.length, 3);
+      renderEventLog();
+    }
     const tone = msg.type === "shot_cancelled" ? "warning" : msg.foul_occurred ? "danger" : "ok";
     showLiveToast(msg.message, tone);
     scheduleSort();
