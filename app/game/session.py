@@ -37,9 +37,32 @@ class GameSession:
         self.missing = set()
         self._visibility_since = {}
         self._visibility_rack = None
+        self._ready_rack = None
+        self._ready_at = None
 
     def play_signal(self, health, counts):
-        """One instruction per completed camera frame, after rules and respots."""
+        """Bridge a brief cue occlusion only after a fully verified green light."""
+        signal = self._frame_signal(health, counts)
+        tr, rack = self.tracker, self.rack
+        now = tr._last_frame_time
+        if signal[0] == "go":
+            self._ready_at, self._ready_rack = now, rack.get("id")
+        elif (self._ready_at is not None and now is not None
+              and 0 <= now - self._ready_at < (.80 if counts == tr._baseline_counts and not health.hand_detected else .40)
+              and rack and rack.get("id") == self._ready_rack and tr.state == "IDLE"
+              and not (self.review or self.pipe.paused or health.obstructed or health.level == "error"
+                       or tr._occluded_idle or tr._idle_drop_confirm or tr._cue_handled
+                       or tr._pending_respots or self.missing or tr._post_shot_cooldown
+                       or not tr._baseline_ready)
+              and signal[0] != "hold"
+              and all(t.inst_speed < 8 for t in tr.tracks.values()
+                      if not t.missed_frames and t.stable_color in ("white", "pyramid_cue"))):
+            return "go", "Frei"
+        else:
+            self._ready_at = None
+        return signal
+
+    def _frame_signal(self, health, counts):
         tr, rack = self.tracker, self.rack
         if self.review:
             return "hold", "Stoß prüfen"

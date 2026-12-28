@@ -164,7 +164,13 @@ def test_play_signal_waits_for_confirmed_layout_and_cooldown():
                                        snookerState=dict(endgameIdx=0)))
     session = GameSession(pipe, store, lambda: None)
     health = TableHealth()
+    t._last_frame_time = 1.
     assert session.play_signal(health, counts)[0] == "go"
+    t._last_frame_time = 1.2
+    assert session.play_signal(TableHealth(hand_detected=True), counts)[0] == "go"
+    assert session.play_signal(TableHealth(obstructed=True), counts)[0] == "stop"
+    assert session.play_signal(health, counts)[0] == "go"
+    t._last_frame_time = 1.7
     assert session.play_signal(TableHealth(hand_detected=True), counts)[0] == "stop"
     assert session.play_signal(health, dict(counts, white=0)) == ("wait", "Weiße prüfen")
     t.state = "SHOT_IN_PROGRESS"
@@ -198,3 +204,16 @@ def test_aiming_hand_only_blocks_when_a_ball_is_hidden():
         if i >= 12:
             assert health.hand_detected == (i >= 30)
     assert tracker._baseline_counts == dict(white=1, red=1)
+
+@pytest.mark.parametrize("fps", [5, 10, 20, 24])
+def test_cooldown_in_seconds(fps):
+    t = ShotAndPocketTracker()
+    t._last_frame_time = 0.
+    t._post_shot_cooldown = .5
+    cfg = TableCalibrator().config
+    frame = np.zeros((520, 1000, 3), np.uint8)
+    for i in range(1, fps+1):
+        t.update(frame, [], cfg, TableHealth(), frame_time=i/fps)
+        if not t._post_shot_cooldown:
+            break
+    assert .5 <= i/fps < .5 + 1/fps

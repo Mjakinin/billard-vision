@@ -1376,6 +1376,8 @@ async def snapshot_frame(view: str):
     """Returns a single clean JPEG snapshot (zero extra phone Wi-Fi load) for dataset recording & debugging."""
     if view not in ("raw_clean", "warped_clean"):
         raise HTTPException(404, "Ungültige Ansicht")
+    if pipeline.source.mode == "stream" and (pipeline._stale or not pipeline.camera_enabled):
+        raise HTTPException(503, "Kamerabild unterbrochen")
     data = await asyncio.to_thread(pipeline.get_jpeg, view)
     if not data:
         raise HTTPException(503, "Noch kein Bild verfügbar")

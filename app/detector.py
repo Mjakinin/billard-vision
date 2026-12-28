@@ -1361,14 +1361,19 @@ class CustomWarpedYOLODetector:
         if not self.weights_path.exists():
             return False
         try:
-            import torch
-            from ultralytics import YOLO
+            if self.weights_path.suffix == ".xml":
+                from app.openvino_balls import OpenVINOBalls
+                self._model = OpenVINOBalls(self.weights_path)
+                self.device_name = f"OpenVINO CPU ({self._model.width}px)"
+            else:
+                import torch
+                from ultralytics import YOLO
 
-            self.is_cuda = bool(torch.cuda.is_available())
-            self.device_name = (
-                f"CUDA: {torch.cuda.get_device_name(0)}" if self.is_cuda else "CPU"
-            )
-            self._model = YOLO(str(self.weights_path))
+                self.is_cuda = bool(torch.cuda.is_available())
+                self.device_name = (
+                    f"CUDA: {torch.cuda.get_device_name(0)}" if self.is_cuda else "CPU"
+                )
+                self._model = YOLO(str(self.weights_path))
             names = getattr(self._model, "names", {}) or {}
             lower_names = {str(v).lower() for v in names.values()}
             self.has_pocket_class = any(
@@ -1411,23 +1416,28 @@ class CustomWarpedYOLODetector:
         check_dark_pair = game_mode == "snooker" and is_single_ball_cls and self.color_model is not None
         if check_dark_pair:
             raw_conf = min(raw_conf, .12)
-        results = self._model.predict(
-            warped_frame,
-            imgsz=1024,
-            conf=raw_conf,
-            iou=0.55 if is_single_ball_cls else 0.65,
-            verbose=False,
-            device=0 if self.is_cuda else "cpu",
-        )
         self.latest_yolo_pockets = []
-        if not results or results[0].boxes is None or len(results[0].boxes) == 0:
-            return [], []
+        if self.weights_path.suffix == ".xml":
+            xyxy, confs, cls_ids = self._model.boxes(warped_frame, raw_conf, .55)
+            if not len(confs):
+                return [], []
+        else:
+            results = self._model.predict(
+                warped_frame,
+                imgsz=1024,
+                conf=raw_conf,
+                iou=0.55 if is_single_ball_cls else 0.65,
+                verbose=False,
+                device=0 if self.is_cuda else "cpu",
+            )
+            if not results or results[0].boxes is None or len(results[0].boxes) == 0:
+                return [], []
 
-        # Transfer boxes once, including confidence and class.
-        boxes = results[0].boxes.cpu()
-        xyxy = boxes.xyxy.numpy()
-        confs = boxes.conf.numpy()
-        cls_ids = boxes.cls.numpy().astype(int)
+            # Transfer boxes once, including confidence and class.
+            boxes = results[0].boxes.cpu()
+            xyxy = boxes.xyxy.numpy()
+            confs = boxes.conf.numpy()
+            cls_ids = boxes.cls.numpy().astype(int)
 
         lab_w = lab_frame if lab_frame is not None else cv2.cvtColor(warped_frame, cv2.COLOR_BGR2LAB)
         hsv_w = cv2.cvtColor(warped_frame, cv2.COLOR_BGR2HSV)
@@ -1616,17 +1626,24 @@ class DetectorManager:
         self.opencv = SnookerBallDetector()
         self.yolo_pool = RawYOLOBallDetector(MODELS_DIR / "yolo_pool.pt", conf_threshold=0.25)
         self.yolo_snooker = RawYOLOBallDetector(MODELS_DIR / "yolo_snooker.pt", conf_threshold=0.25)
-        self.custom_yolo_snooker = CustomWarpedYOLODetector(
-            MODELS_DIR / "yolo_maxim_snooker.pt", conf_threshold=0.28
-        )
+        width = os.getenv("BILLARD_CPU_WIDTH")
+        weights = MODELS_DIR / "yolo_maxim_snooker.pt"
+        if width:
+            if width not in ("640", "768", "1024"):
+                raise ValueError("BILLARD_CPU_WIDTH muss 640, 768 oder 1024 sein")
+            weights = MODELS_DIR.parent / "spielmodelle" / f"balls{width}.xml"
+        self.custom_yolo_snooker = CustomWarpedYOLODetector(weights, conf_threshold=0.28)
+        if width and (not self.custom_yolo_snooker.available or self.custom_yolo_snooker.color_model is None):
+            raise RuntimeError(f"Spielmodelle nicht bereit: {self.custom_yolo_snooker.error or weights}")
+        self.cpu_mode = bool(width)
         self.ball_cls_nn = CustomBallClassifierNN(MODELS_DIR / "ball_cls_maxim.pt")
         self.backend: DetectorBackend = (
-            "yolo" if self.yolo_pool.available else "opencv_raw"
+            "yolo" if self.cpu_mode or self.yolo_pool.available else "opencv_raw"
         )
         self.last_detect_ms: float = 0.0
 
     def set_backend(self, backend: DetectorBackend) -> str:
-        if backend == "yolo" and not self.yolo_pool.available:
+        if backend == "yolo" and not self.cpu_mode and not self.yolo_pool.available:
             self.yolo_pool._load()
             if not self.yolo_pool.available:
                 raise RuntimeError(f"YOLO (Allround) nicht verfügbar: {self.yolo_pool.error}")
@@ -1649,14 +1666,14 @@ class DetectorManager:
         )
         return {
             "backend": self.backend,
-            "device": device,
+            "device": self.custom_yolo_snooker.device_name if self.cpu_mode and self.backend == "yolo" else device,
             "detect_ms": round(self.last_detect_ms, 1),
             "snooker_colors_loaded": self.custom_yolo_snooker.color_model is not None,
             "custom_cls_active": self.ball_cls_nn.available,
             "custom_cls_classes": len(self.ball_cls_nn.classes),
             "custom_yolo_snooker_active": self.custom_yolo_snooker.available,
             "available": {
-                "yolo": self.yolo_pool.available,
+                "yolo": self.cpu_mode or self.yolo_pool.available,
                 "yolo_snooker": self.yolo_snooker.available,
                 "opencv_raw": True,
             },

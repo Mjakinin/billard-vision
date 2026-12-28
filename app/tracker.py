@@ -1567,6 +1567,8 @@ class ShotAndPocketTracker:
         hand_mask: Optional[np.ndarray] = None,
         frame_time: Optional[float] = None,
     ) -> Tuple[List[DetectedBall], List[VisionEvent]]:
+        elapsed = (max(0., frame_time - self._last_frame_time)
+                   if frame_time is not None and self._last_frame_time is not None else 1 / 20)
         if frame_time is not None:
             if self._last_frame_time is not None and frame_time - self._last_frame_time > 1.0:
                 self.reset_baseline()
@@ -1628,10 +1630,8 @@ class ShotAndPocketTracker:
             self._prev_hand_mask = hand_mask.copy()
         if self._dynamic_hand_cooldown > 0:
             self._dynamic_hand_cooldown -= 1
-        if self._post_shot_cooldown > 0:
-            self._post_shot_cooldown -= 1
-        if self._respot_cooldown > 0:
-            self._respot_cooldown -= 1
+        self._post_shot_cooldown = max(0., round(self._post_shot_cooldown - elapsed, 8))
+        self._respot_cooldown = max(0., round(self._respot_cooldown - elapsed, 8))
 
         # Compute both overall ball speed and "free-rolling" directional motion (balls NOT carried by a hand!):
         # Requiring directional EMA speed > 2.6 AND net displacement >= 8px from resting anchor kills
@@ -1911,7 +1911,7 @@ class ShotAndPocketTracker:
                         ref_counts.get(c, 0) == 0 and stable_counts.get(c, 0) > 0
                         for c in snooker_singletons
                     ):
-                        self._respot_cooldown = 6 if self.require_cue else 28
+                        self._respot_cooldown = .30 if self.require_cue else 1.4
                     self._prev_idle_counts = dict(stable_counts)
                     # Wait until any moving arm settles before overwriting baseline if balls are temporarily covered
                     covered_missing = (
@@ -1951,7 +1951,7 @@ class ShotAndPocketTracker:
                         ]
                         for c in returned:
                             self._pending_respots.discard(c)
-                            self._respot_cooldown = 6 if self.require_cue else 28
+                            self._respot_cooldown = .30 if self.require_cue else 1.4
                             lbl = BALL_LABELS_DE.get(c, c)
                             events.append(
                                 VisionEvent(
@@ -2010,7 +2010,7 @@ class ShotAndPocketTracker:
                     self._cue_view.clear()
                     events.extend(settled_events)
                     if any(e.type == "shot_ended" for e in settled_events):
-                        self._post_shot_cooldown = 10
+                        self._post_shot_cooldown = .50
                     self.state = "IDLE"
                     self._active_shot_id = None
                     self._calm_streak = 0
