@@ -30,19 +30,19 @@ const BALL_META = {
   // Snooker
   red: { label: "Rot", points: 1, className: "ball-red" },
   yellow: { label: "Gelb", points: 2, className: "ball-yellow" },
-  green: { label: "Gruen", points: 3, className: "ball-green" },
+  green: { label: "Grün", points: 3, className: "ball-green" },
   brown: { label: "Braun", points: 4, className: "ball-brown" },
   blue: { label: "Blau", points: 5, className: "ball-blue" },
   pink: { label: "Pink", points: 6, className: "ball-pink" },
   black: { label: "Schwarz", points: 7, className: "ball-black" },
-  white: { label: "Weiss (Foul)", points: 0, className: "ball-penalty" },
+  white: { label: "Weiß (Foul)", points: 0, className: "ball-penalty" },
   // 8-Ball Pool
   solid_1: { label: "1 Gelb (V)", points: 1, className: "ball-yellow" },
   solid_2: { label: "2 Blau (V)", points: 1, className: "ball-blue" },
   solid_3: { label: "3 Rot (V)", points: 1, className: "ball-red" },
   solid_4: { label: "4 Lila (V)", points: 1, className: "ball-pink" },
   solid_5: { label: "5 Orange (V)", points: 1, className: "ball-brown" },
-  solid_6: { label: "6 Gruen (V)", points: 1, className: "ball-green" },
+  solid_6: { label: "6 Grün (V)", points: 1, className: "ball-green" },
   solid_7: { label: "7 Braun (V)", points: 1, className: "ball-brown" },
   eight_8: { label: "8 Schwarz", points: 8, className: "ball-black" },
   stripe_9: { label: "9 Gelb (H)", points: 1, className: "ball-yellow" },
@@ -50,10 +50,10 @@ const BALL_META = {
   stripe_11: { label: "11 Rot (H)", points: 1, className: "ball-red" },
   stripe_12: { label: "12 Lila (H)", points: 1, className: "ball-pink" },
   stripe_13: { label: "13 Orange (H)", points: 1, className: "ball-brown" },
-  stripe_14: { label: "14 Gruen (H)", points: 1, className: "ball-green" },
+  stripe_14: { label: "14 Grün (H)", points: 1, className: "ball-green" },
   stripe_15: { label: "15 Braun (H)", points: 1, className: "ball-brown" },
   // Russische Pyramide
-  pyramid_white: { label: "Weiss (+1)", points: 1, className: "ball-yellow" },
+  pyramid_white: { label: "Weiß (+1)", points: 1, className: "ball-yellow" },
   pyramid_cue: { label: "Spielball (+1)", points: 1, className: "ball-yellow" },
 };
 
@@ -424,10 +424,10 @@ function setCameraEnabledMode(enabled) {
       updatePreviewStream();
     }
     setVisionHealth("ok", "Manueller Modus (Online-Sync aktiv)");
-    showLiveToast("✍️ Manueller Modus aktiv – Spielmodus frei waehlbar, Punkte weiter online synchron!", "ok");
+    showLiveToast("✍️ Manueller Modus aktiv – Spielmodus frei wählbar, Punkte weiter online synchron!", "ok");
   } else {
     if (socketConnected) setVisionHealth("ok", "Kamera-Modus aktiviert");
-    showLiveToast("📷 Kamera-Modus aktiv – automatische Erkennung laeuft!", "ok");
+    showLiveToast("📷 Kamera-Modus aktiv – automatische Erkennung läuft!", "ok");
   }
   saveState();
   renderCameraModeSwitch();
@@ -723,17 +723,17 @@ function getCurrentFrameWinnerInfo() {
         ? `🏆 Unentschieden: ${tiedTop.map((r) => r.name).join(" & ")}!`
         : `🏆 ${top.name} gewinnt den Snooker-Frame!`,
       subtitle: isTie
-        ? `Alle Kugeln abgeraeumt · Gleichstand (${top.score} Punkte)`
+        ? `Alle Kugeln abgeräumt · Gleichstand (${top.score} Punkte)`
         : players.length > 1
           ? `Endstand: ${scoreLine}`
-          : `Frame abgeraeumt mit ${top.score} Punkten!`,
+          : `Frame abgeräumt mit ${top.score} Punkten!`,
       podium: ranked.slice(0, 4).map((r, i) => ({
         rank: `${i + 1}.`,
         name: r.name,
         scoreText: `${r.score} Pkt`,
         isFirst: r.score === top.score,
       })),
-      statsText: hb.pts > 0 && hbName ? `🔥 Hoechstes Break: ${hb.pts} (${hbName})` : "",
+      statsText: hb.pts > 0 && hbName ? `🔥 Höchstes Break: ${hb.pts} (${hbName})` : "",
     };
   }
 
@@ -1368,7 +1368,7 @@ function scheduleSort() {
 
 function getSnookerTargetInfo() {
   if (snookerState.expected === "red") {
-    return { label: `Ziel: Rot (${snookerState.redsRemaining} uebrig)`, dotClass: "ball-red" };
+    return { label: `Ziel: Rot (${snookerState.redsRemaining} übrig)`, dotClass: "ball-red" };
   }
   if (snookerState.expected === "color") {
     return { label: "Ziel: Farbe (Gelb–Schwarz)", dotClass: "ball-blue" };
@@ -1377,7 +1377,7 @@ function getSnookerTargetInfo() {
   const ballKey = ENDGAME_ORDER[idx];
   const meta = BALL_META[ballKey] || BALL_META.yellow;
   if (snookerState.endgameIdx >= ENDGAME_ORDER.length) {
-    return { label: "Frame beendet (Alle abgeraeumt)", dotClass: "ball-black" };
+    return { label: "Frame beendet (Alle abgeräumt)", dotClass: "ball-black" };
   }
   return { label: `Endspiel: ${meta.label} (+${meta.points})`, dotClass: meta.className };
 }
@@ -1443,19 +1443,19 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
   const targetBall = ENDGAME_ORDER[egIdx];
   let foulReason = "";
   if (phase === "red") {
-    if (hasWhite && colorsPotted.length > 0) foulReason = "Weisse & Farbe statt Rot";
-    else if (hasWhite) foulReason = "Weisse gelocht";
+    if (hasWhite && colorsPotted.length > 0) foulReason = "Weiße & Farbe statt Rot";
+    else if (hasWhite) foulReason = "Weiße gelocht";
     else if (colorsPotted.length > 0) foulReason = "Farbe statt Rot";
   } else if (phase === "color") {
-    if (hasWhite && colorsPotted.length === 1 && redsPotted.length === 0) foulReason = "Weisse gelocht";
-    else if (redsPotted.length > 0 && colorsPotted.length > 0) foulReason = "Ungueltig auf Farbe (nur 1 Farbe erlaubt)";
+    if (hasWhite && colorsPotted.length === 1 && redsPotted.length === 0) foulReason = "Weiße gelocht";
+    else if (redsPotted.length > 0 && colorsPotted.length > 0) foulReason = "Ungültig auf Farbe (nur 1 Farbe erlaubt)";
     else if (colorsPotted.length > 1) foulReason = "Mehrere Farben gleichzeitig";
     else if (redsPotted.length > 0) foulReason = "Rot statt Farbe";
-    else if (hasWhite) foulReason = "Weisse gelocht";
+    else if (hasWhite) foulReason = "Weiße gelocht";
   } else if (phase === "endgame") {
     if (balls.length > 0 && (balls.length !== 1 || balls[0] !== targetBall)) {
       if (hasWhite && (colorsPotted.length === 0 || (colorsPotted.length === 1 && colorsPotted[0].ball === targetBall)) && redsPotted.length === 0) {
-        foulReason = "Weisse gelocht";
+        foulReason = "Weiße gelocht";
       } else {
         foulReason = `Falsche Reihenfolge (${BALL_META[targetBall]?.label || targetBall} war dran)`;
       }
@@ -1497,7 +1497,7 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
     const pointsHard = -Math.max(4, highestVal);
     const hardReason =
       highestVal > 4
-        ? `Hard-Foul (${pointsHard}, hoechste Kugel: ${formatBallLabelClean(highestBall)})`
+        ? `Hard-Foul (${pointsHard}, höchste Kugel: ${formatBallLabelClean(highestBall)})`
         : `Hard-Foul (${pointsHard})`;
 
     const easyEndgameValidWhite =
@@ -1513,8 +1513,8 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
       phase === "endgame" && hasWhite && colorsPotted.length === 1 && colorsPotted[0].ball === targetBall && redsPotted.length === 0
         ? ["white"]
         : respotsHard;
-    const respotTxtEasy = respotsEasy.length ? ` · ${respotsEasy.map(formatBallLabelClean).join(", ")} zuruecklegen` : "";
-    const respotTxtHard = respotsHard.length ? ` · ${respotsHard.map(formatBallLabelClean).join(", ")} zuruecklegen` : "";
+    const respotTxtEasy = respotsEasy.length ? ` · ${respotsEasy.map(formatBallLabelClean).join(", ")} zurücklegen` : "";
+    const respotTxtHard = respotsHard.length ? ` · ${respotsHard.map(formatBallLabelClean).join(", ")} zurücklegen` : "";
     const noteEasy = `${easyBreakdown} → ${fmtSigned(pointsEasy)} · ${foulReason}${respotTxtEasy}`;
     const noteHard = `${hardReason} · ${foulReason}${respotTxtHard}`;
 
@@ -1607,7 +1607,7 @@ function evaluateSnookerShot({ shooterId, turnId, pottedItems, source, redsRemai
       snookerState.pendingRespots = [colBall];
       snookerState.expected = "red";
       showLiveToast(
-        `${shooterName}: ${colLabel} (+${gained}) · Bitte ${colLabel} zuruecklegen!`,
+        `${shooterName}: ${colLabel} (+${gained}) · Bitte ${colLabel} zurücklegen!`,
         "ok"
       );
     } else {
@@ -1752,7 +1752,7 @@ function evaluatePool8Shot({ turnId, pottedItems, source }) {
       ball: "white",
       pocket: first.pocket || null,
       pocketLabel: first.pocketLabel || null,
-      note: `Ball in Hand fuer ${oppTeam.name}`,
+      note: `Ball in Hand für ${oppTeam.name}`,
       source,
       timestamp: first.timestamp || new Date().toISOString(),
     });
@@ -1765,7 +1765,7 @@ function evaluatePool8Shot({ turnId, pottedItems, source }) {
       switchedTurn: true,
       pool8Snapshot: prevPool8,
     });
-    showLiveToast(`Foul (Weiss) – ${oppTeam.name} ist dran (Ball in Hand)`, "danger");
+    showLiveToast(`Foul (Weiß) – ${oppTeam.name} ist dran (Ball in Hand)`, "danger");
     return;
   }
 
@@ -1958,7 +1958,7 @@ function evaluatePool8Shot({ turnId, pottedItems, source }) {
     showLiveToast(`${curTeam.name}: Alle eigenen weg – jetzt auf die 8 Schwarz!`, "ok");
   } else {
     const names = ownPots.map((k) => BALL_META[k]?.label || k).join(", ");
-    showLiveToast(`${curTeam.name}: ${names} gelocht (${leftNow} uebrig) · bleibt dran!`, "ok");
+    showLiveToast(`${curTeam.name}: ${names} gelocht (${leftNow} übrig) · bleibt dran!`, "ok");
   }
 }
 
@@ -2174,7 +2174,7 @@ function undoLastTurn() {
     gameMode === "8ball"
       ? pool8State.teams[pool8State.activeTeamIdx]?.name || "Team"
       : getPlayerById(activePlayerId)?.name || "Spieler";
-  showLiveToast(`↺ Letzter Stoss rueckgaengig – ${who} ist wieder dran`, "warning");
+  showLiveToast(`↺ Letzter Stoß rückgängig – ${who} ist wieder dran`, "warning");
   if (gameMode !== "8ball") sortDisplayByScore();
   saveState();
   pushMatchState();
@@ -2308,7 +2308,7 @@ function renderGameModeChrome() {
       snookerTargetTextEl.textContent = info.label;
       snookerTargetPillEl.title =
         snookerState.expected === "endgame" && !(socketConnected && lockedRack)
-          ? "Klicken, falls diese Kugel fehlt und uebersprungen werden soll"
+          ? "Klicken, falls diese Kugel fehlt und übersprungen werden soll"
           : "Aktuell erwartete Snooker-Kugel";
     } else if (is8Ball) {
       snookerTargetPillEl.hidden = false;
@@ -2322,7 +2322,7 @@ function renderGameModeChrome() {
         snookerTargetTextEl.textContent =
           left === 0
             ? `${t.name}: JETZT DIE 8 SCHWARZ!`
-            : `${t.name}: ${t.group === "solid" ? "Volle (1–7)" : "Halbe (9–15)"} · ${left} uebrig`;
+            : `${t.name}: ${t.group === "solid" ? "Volle (1–7)" : "Halbe (9–15)"} · ${left} übrig`;
       }
     } else {
       snookerTargetPillEl.hidden = true;
@@ -2342,9 +2342,9 @@ function renderGameModeChrome() {
     if (pendingList.length > 0) {
       const labelFor = (b) =>
         b === "white"
-          ? "Weisse"
+          ? "Weiße"
           : b === "pyramid_white"
-            ? "1 weisse Kugel"
+            ? "1 weiße Kugel"
             : b === "pyramid_cue"
               ? "Spielball (Gelb)"
               : BALL_META[b]?.label || b;
@@ -2362,12 +2362,12 @@ function renderGameModeChrome() {
         txt.textContent = `Foul (kein Kontakt) – Bitte ${names} wieder auf den Tisch legen!`;
       } else if (onlyWhite) {
         txt.textContent = is8Ball
-          ? "Bitte Weisse wieder auf den Tisch legen (Ball in Hand)!"
-          : "Bitte Weisse wieder auf den Tisch legen!";
+          ? "Bitte Weiße wieder auf den Tisch legen (Ball in Hand)!"
+          : "Bitte Weiße wieder auf den Tisch legen!";
       } else if (pendingList.includes("white")) {
-        txt.textContent = `Bitte ${names} wieder auf den Tisch / Spot zuruecklegen!`;
+        txt.textContent = `Bitte ${names} wieder auf den Tisch / Spot zurücklegen!`;
       } else {
-        txt.textContent = `Bitte ${names} wieder auf den Spot zuruecklegen! (Falls vergessen: einfach weiterspielen)`;
+        txt.textContent = `Bitte ${names} wieder auf den Spot zurücklegen! (Falls vergessen: einfach weiterspielen)`;
       }
       respotTextEl.append(txt);
       respotBannerEl.hidden = false;
@@ -2415,11 +2415,11 @@ function renderModeControls() {
 
   if (foulMode === "easy") {
     modeHintEl.textContent =
-      "Easy Mode: Gueltige Kugeln zaehlen, jede falsche Kugel gibt -1 (Mehrfach-Foul auf Farbe = -1 je Kugel).";
+      "Easy Mode: Gültige Kugeln zählen, jede falsche Kugel gibt -1 (Mehrfach-Foul auf Farbe = -1 je Kugel).";
     foulGuideEl.textContent = "Aktives Foul: -1 je falsche Kugel (Easy Mode).";
   } else {
     modeHintEl.textContent =
-      "Hard Mode (Offiziell): 0 Pluspunkte bei Foul, Strafe -4 bis -7 je nach hoechster beteiligter Kugel.";
+      "Hard Mode (Offiziell): 0 Pluspunkte bei Foul, Strafe -4 bis -7 je nach höchster beteiligter Kugel.";
     foulGuideEl.textContent = "Aktives Foul: -4 bis -7 offiziell, 0 Pluspunkte (Hard Mode).";
   }
 }
@@ -2444,8 +2444,8 @@ function toggleCameraPause() {
   }
   showLiveToast(
     next
-      ? "✋ Kamera pausiert – ihr koennt Kugeln frei umlegen (Ball in Hand / Strafball)"
-      : "▶ Kamera wieder aktiv – neue Tischposition uebernommen!",
+      ? "✋ Kamera pausiert – ihr könnt Kugeln frei umlegen (Ball in Hand / Strafball)"
+      : "▶ Kamera wieder aktiv – neue Tischposition übernommen!",
     next ? "warning" : "ok"
   );
 }
@@ -2553,10 +2553,10 @@ function renderPool8Board() {
     if (!team.group) {
       groupBadge.innerHTML = `<span>Tisch noch offen</span><span>7 Kugeln</span>`;
     } else if (eightReady) {
-      groupBadge.innerHTML = `<span>🎱 JETZT DIE 8 SCHWARZ!</span><span>0 uebrig</span>`;
+      groupBadge.innerHTML = `<span>🎱 JETZT DIE 8 SCHWARZ!</span><span>0 übrig</span>`;
     } else {
       const grpName = team.group === "solid" ? "VOLLE (1–7)" : "HALBE (9–15)";
-      groupBadge.innerHTML = `<span>${grpName}</span><span>${left} uebrig</span>`;
+      groupBadge.innerHTML = `<span>${grpName}</span><span>${left} übrig</span>`;
     }
 
     const ballsRow = document.createElement("div");
@@ -2586,7 +2586,7 @@ function renderPool8Board() {
       chip.disabled = isPotted || pool8State.winnerTeamIdx !== null;
       chip.title = isPotted
         ? `${BALL_META[b.key].label} bereits gelocht`
-        : `${BALL_META[b.key].label} manuell fuer aktives Team buchen`;
+        : `${BALL_META[b.key].label} manuell für aktives Team buchen`;
       chip.addEventListener("click", () => {
         if (!isPotted) recordManualPool8Ball(pool8State.activeTeamIdx, b.key);
       });
@@ -2600,14 +2600,14 @@ function renderPool8Board() {
     eightBtn.type = "button";
     eightBtn.className = "pool8-action-btn is-eight";
     eightBtn.textContent = "🎱 8 gelocht";
-    eightBtn.title = `8 Schwarz fuer ${team.name} buchen`;
+    eightBtn.title = `8 Schwarz für ${team.name} buchen`;
     eightBtn.addEventListener("click", () => recordManualPool8Ball(idx, "eight_8"));
 
     const foulBtn = document.createElement("button");
     foulBtn.type = "button";
     foulBtn.className = "pool8-action-btn is-foul";
-    foulBtn.textContent = "Weiss (Foul)";
-    foulBtn.title = `Weisse Kugel Foul fuer ${team.name} buchen`;
+    foulBtn.textContent = "Weiß (Foul)";
+    foulBtn.title = `Weiße Kugel Foul für ${team.name} buchen`;
     foulBtn.addEventListener("click", () => recordManualPool8Ball(idx, "white"));
 
     manualRow.append(eightBtn, foulBtn);
@@ -2686,13 +2686,13 @@ function renderPlayerCard(player, rankIndex, scoreValue) {
   delBtn.type = "button";
   delBtn.className = "delete-button";
   delBtn.textContent = "x";
-  delBtn.setAttribute("aria-label", `${player.name} loeschen`);
+  delBtn.setAttribute("aria-label", `${player.name} löschen`);
   delBtn.addEventListener("click", () => deletePlayer(player.id));
   controls.append(delBtn);
 
   if (gameMode === "pyramid") {
     controls.append(
-      createScoreButton("+1", "ball-yellow", `Kugel (+1) fuer ${player.name}`, () =>
+      createScoreButton("+1", "ball-yellow", `Kugel (+1) für ${player.name}`, () =>
         recordManualAction(player.id, "pot", "pyramid_white")
       )
     );
@@ -2702,7 +2702,7 @@ function renderPlayerCard(player, rankIndex, scoreValue) {
       createScoreButton(
         `${foulPts}`,
         "ball-penalty",
-        `Foul (${foulPts}) fuer ${player.name}`,
+        `Foul (${foulPts}) für ${player.name}`,
         () => recordManualAction(player.id, "foul", "white")
       )
     );
@@ -2712,7 +2712,7 @@ function renderPlayerCard(player, rankIndex, scoreValue) {
         createScoreButton(
           `+${meta.points}`,
           meta.className,
-          `${meta.label} (+${meta.points}) fuer ${player.name}`,
+          `${meta.label} (+${meta.points}) für ${player.name}`,
           () => recordManualAction(player.id, "pot", ballKey)
         )
       );
@@ -2757,8 +2757,8 @@ function escapeHtml(text) {
 }
 
 function formatBallLabelClean(ballKey) {
-  if (ballKey === "white") return "Weiss";
-  if (ballKey === "pyramid_white") return "Weiss";
+  if (ballKey === "white") return "Weiß";
+  if (ballKey === "pyramid_white") return "Weiß";
   if (ballKey === "pyramid_cue") return "Spielball";
   return BALL_META[ballKey]?.label || ballKey;
 }
@@ -2860,7 +2860,7 @@ function renderEventLog() {
       }
     } else {
       const txt = document.createElement("span");
-      txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · Fehlstoss <span class="log-foul-note">(0 Kugeln · Wechsel)</span>`;
+      txt.innerHTML = `<strong>${escapeHtml(actorName)}</strong> · Fehlstoß <span class="log-foul-note">(0 Kugeln · Wechsel)</span>`;
       left.append(txt);
     }
 
@@ -2885,7 +2885,7 @@ function renderEventLog() {
     removeBtn.type = "button";
     removeBtn.className = "log-icon-btn";
     removeBtn.textContent = "×";
-    removeBtn.title = "Zug loeschen";
+    removeBtn.title = "Zug löschen";
     removeBtn.addEventListener("click", () => {
       const idsToDrop = new Set(group.map((e) => e.id));
       events = events.filter((candidate) => !idsToDrop.has(candidate.id));
@@ -3063,7 +3063,7 @@ function renderFullscreenScorebug() {
       const chip = document.createElement("span");
       const isAct = pool8State.activeTeamIdx === idx && pool8State.winnerTeamIdx === null;
       chip.className = `fs-bug-player${isAct ? " is-active" : ""}`;
-      const left = team.group ? `${countPool8Remaining(team.group)} uebrig` : "offen";
+      const left = team.group ? `${countPool8Remaining(team.group)} übrig` : "offen";
       chip.innerHTML = `${isAct ? "● " : ""}${escapeHtml(team.name)} <span class="fs-bug-score">${team.wins}</span> <span class="fs-bug-break">(${left})</span>`;
       fsScorebugEl.append(chip);
     });
@@ -3204,7 +3204,7 @@ function updateSyncUi() {
     if (!shouldAutoReconnect) {
       setVisionHealth("idle", "Kamera getrennt (Manuell)");
       visionHintEl.textContent =
-        "Verbindet lokal automatisch mit dem Vision-Tracker fuer automatische Punktebuchung.";
+        "Verbindet lokal automatisch mit dem Vision-Tracker für automatische Punktebuchung.";
     }
   }
 }
@@ -3365,7 +3365,7 @@ function handleVisionEvent(msg) {
           ? cameraEnabled
             ? "Live verbunden (Nur Ansicht)"
             : "Live verbunden (Manuell · ohne Kamera)"
-          : "Aktuell laeuft kein Spiel"
+          : "Aktuell läuft kein Spiel"
       );
       renderViewerBadges();
       updatePreviewStream();
@@ -3470,7 +3470,7 @@ async function resolveViewerEndpointAndConnect(silent = false) {
   resolvedViewerBase = null;
   socketConnected = false;
   viewerMatchLive = false;
-  setVisionHealth("idle", "Aktuell laeuft kein Spiel");
+  setVisionHealth("idle", "Aktuell läuft kein Spiel");
   renderViewerBadges();
   updatePreviewStream();
   if (shouldAutoReconnect) {
@@ -3503,11 +3503,11 @@ function connectVisionSocket(silent = false) {
   try {
     socket = new WebSocket(url);
   } catch {
-    if (!silent) setVisionHealth("error", "Ungueltige WebSocket-URL");
+    if (!silent) setVisionHealth("error", "Ungültige WebSocket-URL");
     return;
   }
 
-  if (!silent) setVisionHealth("warning", isViewerMode ? "Pruefe Live-Status …" : "Verbinde mit Vision-Tracker …");
+  if (!silent) setVisionHealth("warning", isViewerMode ? "Prüfe Live-Status …" : "Verbinde mit Vision-Tracker …");
   updateSyncUi();
 
   socket.addEventListener("open", () => {
@@ -3555,7 +3555,7 @@ function connectVisionSocket(silent = false) {
       if (!silent) {
         setVisionHealth(
           isViewerMode ? "idle" : "warning",
-          isViewerMode ? "Aktuell laeuft kein Spiel" : "Verbindung getrennt – verbinde neu …"
+          isViewerMode ? "Aktuell läuft kein Spiel" : "Verbindung getrennt – verbinde neu …"
         );
       }
       if (isViewerMode) {
@@ -3573,7 +3573,7 @@ function connectVisionSocket(silent = false) {
     if (!silent) {
       setVisionHealth(
         isViewerMode ? "idle" : "error",
-        isViewerMode ? "Aktuell laeuft kein Spiel" : "Vision-Server nicht erreichbar"
+        isViewerMode ? "Aktuell läuft kein Spiel" : "Vision-Server nicht erreichbar"
       );
     }
   });
@@ -3647,7 +3647,7 @@ form.addEventListener("submit", (event) => {
   }
 
   if (players.length >= MAX_PLAYERS) {
-    setError("Es koennen maximal 20 Spieler teilnehmen.");
+    setError("Es können maximal 20 Spieler teilnehmen.");
     return;
   }
 
@@ -3722,11 +3722,11 @@ pool8SeriesScoreEl?.addEventListener("click", () => {
   saveState();
   pushMatchState();
   render();
-  showLiveToast("8-Ball Satzstand auf 0 : 0 zurueckgesetzt", "warning");
+  showLiveToast("8-Ball Satzstand auf 0 : 0 zurückgesetzt", "warning");
 });
 if (pool8SeriesScoreEl) {
   pool8SeriesScoreEl.style.cursor = "pointer";
-  pool8SeriesScoreEl.title = "Klicken, um Satzstand auf 0 : 0 zurueckzusetzen";
+  pool8SeriesScoreEl.title = "Klicken, um Satzstand auf 0 : 0 zurückzusetzen";
 }
 
 sidebarToggleBtn?.addEventListener("click", () => setSidebarCollapsed(!sidebarCollapsed));
@@ -3818,7 +3818,7 @@ previewAutoDetectBtn?.addEventListener("click", async () => {
     const report = await res.json();
     showLiveToast(report.detail || report.message || "Auto-Detect abgeschlossen", report.status === "ok" ? "ok" : "warning");
   } catch {
-    showLiveToast("Vision-Server nicht erreichbar fuer Auto-Detect", "danger");
+    showLiveToast("Vision-Server nicht erreichbar für Auto-Detect", "danger");
   }
 });
 

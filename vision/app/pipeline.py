@@ -699,7 +699,7 @@ class VisionPipeline:
                 self.latest_health = TableHealth(
                     level="ok",
                     obstructed=False,
-                    message="Kamera aktiviert – pruefe Tisch …",
+                    message="Kamera aktiviert – prüfe Tisch …",
                 )
         self._publish_health(self.latest_health)
         return self.camera_enabled

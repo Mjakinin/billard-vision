@@ -56,7 +56,7 @@ import "../styles/global.css";
               class="cm-pill is-active"
               data-cam-mode-btn="camera"
               aria-pressed="true"
-              title="Kamera erkennt Kugeln & Stoesse automatisch (manuelle Korrektur jederzeit moeglich)"
+              title="Kamera erkennt Kugeln & Stöße automatisch (manuelle Korrektur jederzeit möglich)"
             >
               📷 Mit Kamera
             </button>
@@ -126,7 +126,7 @@ import "../styles/global.css";
             <h1 data-header-title>Billard Vision</h1>
           </div>
           <p class="lead" data-header-lead>
-            Frame-ready fuer grosse Screens &amp; Handys: Spieler hinzufuegen, live per Kamera
+            Frame-ready für große Screens &amp; Handys: Spieler hinzufügen, live per Kamera
             oder manuell buchen, jederzeit korrigieren.
           </p>
         </header>
@@ -135,7 +135,7 @@ import "../styles/global.css";
         <section class="viewer-idle-screen" data-viewer-idle-screen hidden aria-live="polite">
           <div class="viewer-idle-card">
             <div class="viewer-idle-icon" aria-hidden="true">🎱</div>
-            <h2 data-viewer-idle-title>Aktuell laeuft kein Spiel</h2>
+            <h2 data-viewer-idle-title>Aktuell läuft kein Spiel</h2>
             <p data-viewer-idle-text>
               Sobald im Wohnzimmer gespielt wird (mit Kamera oder manuell), erscheint hier automatisch das Live-Scoreboard.
             </p>
@@ -202,7 +202,7 @@ import "../styles/global.css";
                 <input class="player-input" id="team2-name" data-team-name-input="1" type="text" maxlength="22" value="Team 2" />
               </div>
               <p class="mini-hint">
-                Regeln: Eigene Kugel = bleibt dran · Gegner-Kugel (auch mit eigener) oder Weiss = direkt naechstes Team · 8 zu frueh = sofort verloren.
+                Regeln: Eigene Kugel = bleibt dran · Gegner-Kugel (auch mit eigener) oder Weiß = direkt nächstes Team · 8 zu früh = sofort verloren.
               </p>
             </div>
 
@@ -230,7 +230,7 @@ import "../styles/global.css";
                 </button>
               </div>
               <p class="mini-hint" data-mode-hint>
-                Standard: Easy Mode. Jedes Foul (Weiss oder falsche Kugel) zaehlt -1.
+                Standard: Easy Mode. Jedes Foul (Weiß oder falsche Kugel) zählt -1.
               </p>
             </div>
 
@@ -253,7 +253,7 @@ import "../styles/global.css";
                 </button>
               </div>
               <p class="mini-hint" data-vision-hint>
-                Verbindet lokal automatisch mit dem Vision-Tracker fuer automatische Punktebuchung.
+                Verbindet lokal automatisch mit dem Vision-Tracker für automatische Punktebuchung.
               </p>
             </div>
 
@@ -267,7 +267,7 @@ import "../styles/global.css";
                 <span class="legend-ball ball-pink">6</span>
                 <span class="legend-ball ball-black">7</span>
               </div>
-              <p>Rot → Farbe → Rot (Farben zuruecklegen bis 0 Rote, dann Gelb → Schwarz).</p>
+              <p>Rot → Farbe → Rot (Farben zurücklegen bis 0 Rote, dann Gelb → Schwarz).</p>
               <p data-foul-guide>Aktives Foul: -1 Punkt (Easy Mode).</p>
             </div>
           </aside>
@@ -293,7 +293,7 @@ import "../styles/global.css";
 
             <!-- Snooker Colored Ball Respot Reminder (non-blocking, auto-clears!) -->
             <div class="respot-banner" data-respot-banner hidden aria-live="polite">
-              <div class="respot-text" data-respot-text>♻️ Bitte farbige Kugel wieder auf den Spot zuruecklegen!</div>
+              <div class="respot-text" data-respot-text>♻️ Bitte farbige Kugel wieder auf den Spot zurücklegen!</div>
               <button type="button" class="respot-dismiss-btn" data-respot-dismiss title="Hinweis ausblenden">
                 OK
               </button>
@@ -310,7 +310,7 @@ import "../styles/global.css";
                   🎉 Pokal
                 </button>
                 <button type="button" class="winner-next-btn" data-winner-next>
-                  Naechste Runde →
+                  Nächste Runde →
                 </button>
               </div>
             </div>
@@ -329,7 +329,7 @@ import "../styles/global.css";
                 <div class="turn-player-row">
                   <strong class="turn-player-name" data-active-player-name>—</strong>
                   <span class="break-streak-pill" data-turn-break-pill hidden>🔥 Break: 0</span>
-                  <span class="turn-shot-status" data-shot-indicator hidden>Stoss laeuft …</span>
+                  <span class="turn-shot-status" data-shot-indicator hidden>Stoß läuft …</span>
                 </div>
               </div>
               <div class="turn-actions">
@@ -338,7 +338,7 @@ import "../styles/global.css";
                   class="turn-btn turn-btn-pause"
                   data-pause-camera
                   aria-pressed="false"
-                  title="Kamera kurz pausieren waehrend ihr Kugeln per Hand umlegt (Ball in Hand / Strafball)"
+                  title="Kamera kurz pausieren während ihr Kugeln per Hand umlegt (Ball in Hand / Strafball)"
                 >
                   ✋ Pause (Hand)
                 </button>
@@ -347,7 +347,7 @@ import "../styles/global.css";
                   class="turn-btn turn-btn-undo"
                   data-undo-turn
                   disabled
-                  title="Letzten Stoss rueckgaengig machen und gleichen Spieler/Team nochmal schiessen lassen"
+                  title="Letzten Stoß rückgängig machen und gleichen Spieler/Team nochmal schießen lassen"
                 >
                   ↺ Nochmal (Undo)
                 </button>
@@ -355,7 +355,7 @@ import "../styles/global.css";
                   type="button"
                   class="turn-btn turn-btn-next"
                   data-next-player
-                  title="Zum naechsten Spieler / Team wechseln"
+                  title="Zum nächsten Spieler / Team wechseln"
                 >
                   Next →
                 </button>
@@ -365,7 +365,7 @@ import "../styles/global.css";
             <!-- Single-Player Ranking View (Snooker & Pyramide) -->
             <div data-single-player-board>
               <div class="empty-state" data-empty-state>
-                Noch keine Spieler. Fuege links den ersten Namen hinzu und starte den Frame.
+                Noch keine Spieler. Füge links den ersten Namen hinzu und starte den Frame.
               </div>
               <div class="players" data-player-list></div>
             </div>
@@ -396,7 +396,7 @@ import "../styles/global.css";
                     class="log-clear-btn"
                     data-preview-fullscreen
                     hidden
-                    title="Live-Kamera im Vollbild mit TV-Punktestand oeffnen"
+                    title="Live-Kamera im Vollbild mit TV-Punktestand öffnen"
                   >
                     ⛶ Vollbild
                   </button>
@@ -420,7 +420,7 @@ import "../styles/global.css";
                 </div>
               </div>
               <div class="preview-body" data-preview-body hidden>
-                <div class="preview-frame" data-preview-frame title="Klicken fuer Vollbild">
+                <div class="preview-frame" data-preview-frame title="Klicken für Vollbild">
                   <img data-preview-img alt="Live Snooker Broadcast-Ansicht mit Kugelerkennung" />
                   <div class="preview-offline-card" data-preview-offline hidden>
                     <strong>⚫ Aktuell kein Live-Match</strong>
@@ -450,7 +450,7 @@ import "../styles/global.css";
               </p>
 
               <div class="log-empty" data-log-empty>
-                Noch keine Stoesse geloggt. Sobald eine Kugel faellt oder gebucht wird, erscheint sie hier live.
+                Noch keine Stöße geloggt. Sobald eine Kugel fällt oder gebucht wird, erscheint sie hier live.
               </div>
               <div class="log-list" data-log-list></div>
             </section>
@@ -475,7 +475,7 @@ import "../styles/global.css";
             ↻ Neues Spiel starten
           </button>
           <button type="button" class="champion-btn is-ghost" data-champion-close>
-            Schliessen
+            Schließen
           </button>
         </div>
       </div>
@@ -491,7 +491,7 @@ import "../styles/global.css";
         </span>
         <div class="cam-fs-actions">
           <button type="button" class="cam-fs-btn" data-fs-view-toggle>Draufsicht</button>
-          <button type="button" class="cam-fs-btn is-close" data-fs-close>✕ Schliessen</button>
+          <button type="button" class="cam-fs-btn is-close" data-fs-close>✕ Schließen</button>
         </div>
       </div>
       <div class="cam-fs-scorebug" data-fs-scorebug></div>
