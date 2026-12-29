@@ -1,0 +1,63 @@
+---
+import "../styles/global.css";
+---
+
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="Oeffentliches Snooker-Scoreboard fuer schnelle Runden mit bis zu 20 Spielern."
+    />
+    <meta name="theme-color" content="#07110d" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Snooker" />
+    <meta name="application-name" content="Snooker Scoreboard" />
+    
+    <link rel="icon" href="/crown.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="512x512" href="/icon-512.png" />
+    <link rel="manifest" href="/manifest.json" />
+    
+    <title>Snooker Scoreboard</title>
+  </head>
+  <body>
+    <div class="page-shell">
+      <nav class="site-nav" aria-label="Hauptnavigation">
+        <a class="brand" href="/">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>Snooker Scoreboard</span>
+        </a>
+        <a class="nav-link" href="/scoreboard">Scoreboard</a>
+      </nav>
+
+      <main class="hero">
+        <section class="hero-content" aria-labelledby="page-title">
+          <p class="eyebrow">Match night ready</p>
+          <h1 id="page-title">Snooker Scoreboard</h1>
+          <p class="lead">
+            Eine schlanke Scoreboard-App fuer Snooker-Runden mit Freunden:
+            Spieler erfassen, Punkte buchen und die Tabelle automatisch sortieren.
+          </p>
+          <div class="button-row">
+            <a class="primary-button" href="/scoreboard">Scoreboard starten</a>
+            <a class="secondary-button" href="https://maxim.tk">Zur Hauptseite</a>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script is:inline>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        });
+      }
+    </script>
+  </body>
+</html>
