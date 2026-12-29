@@ -1,0 +1,20 @@
+name: Build spectator site
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Request a production build on Netlify
+        env:
+          BUILD_HOOK: ${{ secrets.NETLIFY_BUILD_HOOK }}
+        run: |
+          test -n "$BUILD_HOOK"
+          curl --fail --silent --show-error --max-time 30 --output /dev/null \
+            -H "Content-Type: application/json" --data '{}' "$BUILD_HOOK"

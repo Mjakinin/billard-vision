@@ -24,7 +24,7 @@ From the `scoreboard` directory, run `npm ci` and `npm run dev`. Astro prints th
 
 Every push to [main](https://github.com/Mjakinin/billard-vision/tree/main) triggers a production build for [billard.maxim.tk](https://billard.maxim.tk/scoreboard/).
 
-GitHub sends push events to the Netlify webhook at `https://api.netlify.com/hooks/github`. When moving the site to a different repository, check the webhook delivery and compare the published commit with `main`.
+The [GitHub Actions workflow](../.github/workflows/netlify.yml) calls a Netlify build hook for the production branch. Store the hook URL in the repository secret `NETLIFY_BUILD_HOOK`. A successful workflow means Netlify accepted the request. Check the published commit on Netlify to verify deployment.
 
 The root [netlify.toml](../netlify.toml) sets the base directory to `scoreboard`. Netlify uses Node.js 24 to run `npm run build`, publishes `dist` and loads the function from `netlify/functions`. Only the web app and spectator endpoint run on Netlify. Video processing runs locally.
 
