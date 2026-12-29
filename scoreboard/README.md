@@ -1,42 +1,27 @@
-# Billard Scoreboard · Snooker, 8-Pool und Pyramide
+# Billard Vision Scoreboard
 
-Diese Astro-App zeigt Spielstand, Spielerwechsel und Wertungen auf dem TV oder im Browser. Du kannst manuell werten oder den [Billard Vision Tracker](../vision/) für die Kameraerkennung verbinden.
+The Astro web app displays scores, turns and shot history on a TV or in a browser. Score a game manually or connect the [vision tracker](../vision/) for camera-assisted scoring.
 
 ![Scoreboard](../docs/images/scoreboard.png)
 
-## Spielen
+## Play
 
-1. Öffne `/scoreboard` und richte die Spieler ein. Die Startseite liegt unter `/`.
-2. Wähle Snooker, 8-Pool oder Pyramide. Bei verbundenem Tracker prüfst du vor dem ersten Stoß den erkannten Spielmodus und den Startbestand.
-3. Warte im Kamerabetrieb auf die Freigabe. Prüfe bei strittigen Stößen selbst, welche Kugel zuerst getroffen wurde. Eine falsche Wertung kannst du zurücknehmen und manuell korrigieren.
+1. Open `/scoreboard`, add players and select Snooker, 8-Ball or Russian Pyramid.
+2. With the tracker connected, check the game mode and opening ball count before the break.
+3. Wait for the ready signal between shots. Judge disputed first contacts yourself. Undo a wrong call and correct the score manually.
 
-## Mit Kamera und Spielanalyse
+## Record and review
 
-Der lokale Windows-Starter `Start_Billard.bat` im Projektstamm startet beide Anwendungen. Das Scoreboard läuft üblicherweise auf Port 4321, Vision Studio auf Port 8765.
+The Windows launcher [Start_Billard.bat](../Start_Billard.bat) starts the scoreboard on port 4321 and Vision Studio on port 8765. Press **A** in the launcher to record video and collect training frames. Press **Ctrl+C** in the recording window to stop. The scoreboard shows elapsed time, sample count and warnings.
 
-- Mit **A** im Starter beginnt eine Aufnahme mit Trainingsbildern. **Strg+C** im Aufnahmefenster beendet sie. Das Scoreboard zeigt Dauer, Fotostand und Warnungen an.
-- Nach dem Speichern findest du das Video mit Stoßprotokoll und einblendbarer Erkennung unter [Vision Studio → Spielanalysen](http://127.0.0.1:8765/analysen). Die Analyse wertet das Video neu aus. Manuelle Korrekturen am Scoreboard fehlen in dieser Ansicht.
-- Kamera, Modelle, Trainingsdaten und Aufnahmen bleiben beim Tracker. Für das Scoreboard allein genügt die folgende Installation.
+Open [match analysis](http://127.0.0.1:8765/analysen) to watch the replay alongside a shot log. The tracker reconstructs each game from video, so manual corrections made during play will be missing. Recordings, models and training data stay on the tracker PC.
 
-## Lokal starten
+## Run the scoreboard on its own
 
-```bash
-npm install
-npm run dev
-```
-
-Die App laeuft danach lokal unter der URL, die Astro im Terminal ausgibt.
-
-## Pruefen und bauen
-
-```bash
-npm run check
-npm run build
-npm run preview
-```
+From the `scoreboard` directory, run `npm ci` and `npm run dev`. Astro prints the local URL. Use `npm run check`, `npm run build` and `npm run preview` to check the app and preview the production build.
 
 ## Netlify
 
-Die gemeinsame [netlify.toml](../netlify.toml) setzt das Basisverzeichnis auf `scoreboard`. Netlify baut dort mit Node.js 24 und `npm run build`, veröffentlicht `dist` und lädt die Funktion aus `netlify/functions`. Nur die Web-App läuft bei Netlify. Die Bildverarbeitung bleibt lokal.
+The root [netlify.toml](../netlify.toml) sets the base directory to `scoreboard`. Netlify uses Node.js 24 to run `npm run build`, publishes `dist` and loads the function from `netlify/functions`. Only the web app and spectator endpoint run on Netlify. Video processing runs locally.
 
-Für die Live-Anzeige brauchen Tracker und Netlify-Funktion denselben Publikationsschlüssel bzw. dessen Prüfsumme. Eigene Schlüssel lokal verwahren und die Prüfsumme in der Funktion anpassen. Die URL der Funktion lässt sich am Tracker mit `LIVE_ENDPOINT_URL` konfigurieren. Die bestehende Zuschaueradresse bleibt bis zur Domainumstellung aktiv.
+The tracker authenticates with a local publishing key. The function checks it against the configured digest. For your own instance, keep the key outside Git, configure the corresponding digest in the function and set `LIVE_ENDPOINT_URL` on the tracker.

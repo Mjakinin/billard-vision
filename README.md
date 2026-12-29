@@ -1,43 +1,45 @@
 # Billard Vision
 
-**Ein altes Xiaomi Mi A3 über dem Tisch, ein Scoreboard auf dem Fernseher. Wer zählt die Punkte?**
+**Can an old Xiaomi Mi A3 keep score from above a pool table?**
 
-In den Semesterferien über Weihnachten wollte ich herausfinden, wie weit ich mit einem einzigen Kamerabild komme. Aus dem privaten Experiment wurde ein System, das Stöße verfolgt, versenkte Kugeln erkennt und den Spielstand für drei Billardvarianten aktualisiert.
+I started this personal project during my university’s Christmas break. I mounted my old phone above the table, put the scoreboard on the TV and tried to teach the computer to follow a whole game from a single camera angle.
 
-![8-Ball nach dem Anstoß mit erkannten Kugeln und Bewegungsrichtungen](docs/images/game.jpg)
+![8-Ball after the break with tracked balls and motion vectors](docs/images/game.jpg)
 
-## Drei Spiele am selben Tisch
+## Three games on one table
 
-| Snooker | 8-Ball | Russische Pyramide |
+| Snooker | 8-Ball | Russian Pyramid |
 |:---:|:---:|:---:|
-| [![Snooker mit Debug-Markierungen](docs/images/snooker.jpg)](docs/images/snooker.jpg) | [![8-Ball vor dem Anstoß](docs/images/8ball.jpg)](docs/images/8ball.jpg) | [![Pyramide mit Debug-Markierungen](docs/images/pyramid.jpg)](docs/images/pyramid.jpg) |
-| Rot, Farbe, Endspiel und Wiederaufsetzen | Volle, Halbe und die entscheidende Acht | Weiße Kugeln, Kontaktprüfung und Mehrfachpots |
+| [![Snooker rack with tracking overlays](docs/images/snooker.jpg)](docs/images/snooker.jpg) | [![8-Ball rack before the break](docs/images/8ball.jpg)](docs/images/8ball.jpg) | [![Pyramid rack with tracking overlays](docs/images/pyramid.jpg)](docs/images/pyramid.jpg) |
+| Reds, colours, respots and the final clearance | Solids, stripes and the deciding eight | White balls, contact checks and multiple pots |
 
-Die Bilder stammen aus echten Aufnahmen. Ein Klick öffnet die große Ansicht.
+These are frames from real games. Click a picture to see it at full resolution.
 
-## Was passiert bei einem Stoß?
+## Following a shot
 
-Die Ultraweitwinkelkamera des Mi A3 liefert über eine eigene Android-App einen MJPEG-Stream. OpenCV entzerrt den Tisch. YOLO findet Kugeln und Taschen. Kleine Farbmodelle unterscheiden unter anderem eine gestreifte Kugel von der Weißen.
+A custom Android app streams MJPEG from the Mi A3’s ultrawide camera. OpenCV turns the angled view into a top-down table. YOLO locates balls and pockets. Small colour classifiers help distinguish similar-looking balls, including stripes that show almost nothing but white.
 
-Wenn eine Hand die Sicht blockiert, behält der Tracker den letzten stabilen Zustand. Sobald die Kugeln ausgerollt sind, vergleicht er den Bestand vor und nach dem Stoß. Die Spielregeln werten das Ergebnis aus und senden es per WebSocket ans Scoreboard. Eine falsche Wertung lässt sich zurücknehmen.
+When a player blocks the view, the tracker remembers the last stable layout. Once the balls settle, it compares the table before and after the shot, then checks the result against the balls still in play. The rules engine updates the scoreboard over a WebSocket. Players can undo a call and correct the score.
 
-![Scoreboard mit zwei Beispielspielern und der Snooker-Tischansicht](docs/images/scoreboard.png)
+![Scoreboard with two example players and a Snooker table preview](docs/images/scoreboard.png)
 
-## Wie lernt das System?
+## Training on my own table
 
-Im **YOLO Label Studio** prüfe ich die Vorschläge, korrigiere Kugeln und Taschen und bestätige die Bilder für das überwachte Lernen. Besonders aufschlussreich sind Fehler an den Banden, dunkle Kugeln vor einer Tasche und Halbe, die fast nur ihre weiße Seite zeigen.
+The most useful examples often come from mistakes. A dark ball on the lip of a pocket can disappear into the background. A stripe can roll until its coloured band is barely visible. In **YOLO Label Studio**, I review the predictions, correct the ball and pocket labels and confirm frames for supervised learning.
 
-[![Label Studio mit einem annotierten 8-Ball-Bild](docs/images/labels.png)](docs/images/labels.png)
+[![Reviewing an annotated 8-Ball frame in Label Studio](docs/images/labels.png)](docs/images/labels.png)
 
-**Grenzen.** Bei schnellen Stößen kann der erste Kontakt zwischen zwei Kamerabildern liegen. Bei Snooker und 8-Ball entscheiden die Spieler in solchen Fällen selbst. Pyramide nutzt bei bestimmten Einzelpots die Bewegung einer zweiten Kugel als Indiz. Dichte Startaufstellungen, Verdeckungen und andere Lichtverhältnisse können die Erkennung verfälschen.
+## Where it can go wrong
 
-## Lokal ausprobieren
+First contact can happen between frames. Players still judge those calls in Snooker and 8-Ball. For some single pots in Pyramid, the tracker looks for movement of a second ball as evidence of contact. Tight racks, occlusions and changes in lighting can also lead to missed or mistaken detections.
 
-1. Unter Windows Python 3.13 mit Python Launcher und Node.js 24 mit npm installieren. Für die automatische Videoanalyse wird zusätzlich FFmpeg mit libx264 im PATH benötigt.
-2. [Spielmodelle herunterladen](https://github.com/Mjakinin/billard-vision/releases/tag/v1.0.0) und das ZIP nach `vision/` entpacken. Die vier Dateien gehören direkt in `vision/models/`. Für den Simulator sind sie optional.
-3. Einmal `Setup_Billard.bat` ausführen, anschließend `Start_Billard.bat` öffnen. Im [Vision Studio](http://127.0.0.1:8765) den Simulator wählen oder einen MJPEG-Stream verbinden und Tisch sowie Taschen kalibrieren. Die Android-App ist ein separates Projekt.
-4. Im [Scoreboard](http://localhost:4321/scoreboard) die Spieler eintragen und den Startbestand prüfen. **A** im Starter beginnt eine Aufnahme, **Strg+C** im Aufnahmefenster beendet sie. Unter [Spielanalysen](http://127.0.0.1:8765/analysen) erscheint danach das Replay mit Stoßprotokoll. **Q** beendet das System.
+## Try it on Windows
 
-Das lokale Setup ist für ein vertrauenswürdiges Heimnetz gedacht. Bei installiertem Cloudflared kann der Starter einen öffentlichen Zuschauerlink öffnen. Für rein lokalen Betrieb vor dem Start `VISION_AUTO_TUNNEL=0` setzen.
+1. Install Python 3.13 with the Python Launcher and Node.js 24 with npm. Automatic video analysis also needs FFmpeg with libx264 on your PATH.
+2. [Download the game models](https://github.com/Mjakinin/billard-vision/releases/tag/v1.0.0) and extract the ZIP into `vision/`. The four files go directly in `vision/models/`. You can try the simulator without them.
+3. Run `Setup_Billard.bat` once, then launch `Start_Billard.bat`. In [Vision Studio](http://127.0.0.1:8765), choose the simulator or connect an MJPEG stream and calibrate the table and pockets. The Android app is a separate project.
+4. Add players on the [scoreboard](http://localhost:4321/scoreboard) and check the opening layout. Press **A** in the launcher to record and **Ctrl+C** in the recording window to stop. Open [match analysis](http://127.0.0.1:8765/analysen) to replay the game alongside the shot log. Press **Q** in the launcher to quit.
 
-[Tracker & Training](vision/README.md) · [Scoreboard & Hosting](scoreboard/README.md) · [Modelle und Releases](https://github.com/Mjakinin/billard-vision/releases)
+Use the local setup on a trusted network. If Cloudflared is installed, the launcher can open a public spectator link. Set `VISION_AUTO_TUNNEL=0` before launch to keep the session local.
+
+[Tracker & training](vision/README.md) · [Scoreboard & hosting](scoreboard/README.md) · [Models & releases](https://github.com/Mjakinin/billard-vision/releases)
