@@ -5,7 +5,7 @@ Security guarantee:
 - Tunnels ONLY the strictly read-only viewer port (default 127.0.0.1:8766).
 - Admin port 8765 and local Astro port 4321 are NEVER exposed.
 - Publishes the temporary https://*.trycloudflare.com URL (plus periodic heartbeat)
-  to https://snooker.maxim.tk/api/live-endpoint authenticated with Maxim's local
+  to https://snooker.maxim.tk/api/live-endpoint authenticated with the local
   gitignored secret (data/live_publish_key.txt), and marks offline cleanly on exit.
 """
 

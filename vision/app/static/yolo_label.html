@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YOLO Label Studio – RTX 4070 SUPER</title>
+  <title>Billard Vision · YOLO Label Studio</title>
   <style>
     :root {
       --bg: #08120e;
@@ -1346,7 +1346,7 @@
       if (data.custom_yolo_active) {
         modelBadge.textContent = data.custom_yolo_has_pockets
           ? "✓ Custom 2-Klassen YOLO (Kugeln + Löcher) AKTIV"
-          : "✓ Custom RTX-4070 YOLO AKTIV";
+          : "✓ Custom YOLO AKTIV";
         if (pool && data.pool_colors_loaded) modelBadge.textContent += " + 8-Pool-Farb-KI";
         if (mode === "snooker" && data.snooker_colors_loaded) modelBadge.textContent += " + Snooker-Farb-KI";
         modelBadge.className = "badge active";

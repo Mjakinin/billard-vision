@@ -1655,7 +1655,7 @@ class DetectorManager:
         self._pyramid_detector = None
         self.ball_cls_nn = CustomBallClassifierNN(MODELS_DIR / "ball_cls_maxim.pt")
         self.backend: DetectorBackend = (
-            "yolo" if self.yolo_pool.available else "opencv_raw"
+            "yolo" if self.yolo_pool.available or self.custom_yolo_snooker.available else "opencv_raw"
         )
         self.last_detect_ms: float = 0.0
 
@@ -1669,7 +1669,7 @@ class DetectorManager:
         return self.custom_yolo_snooker
 
     def set_backend(self, backend: DetectorBackend) -> str:
-        if backend == "yolo" and not self.yolo_pool.available:
+        if backend == "yolo" and not (self.yolo_pool.available or self.custom_yolo_snooker.available):
             self.yolo_pool._load()
             if not self.yolo_pool.available:
                 raise RuntimeError(f"YOLO (Allround) nicht verfügbar: {self.yolo_pool.error}")
@@ -1682,7 +1682,7 @@ class DetectorManager:
 
     def status_info(self) -> Dict[str, object]:
         device = (
-            self.yolo_pool.device_name
+            (self.custom_yolo_snooker if self.custom_yolo_snooker.available else self.yolo_pool).device_name
             if self.backend == "yolo"
             else (
                 self.yolo_snooker.device_name
@@ -1699,7 +1699,7 @@ class DetectorManager:
             "custom_cls_classes": len(self.ball_cls_nn.classes),
             "custom_yolo_snooker_active": self.custom_yolo_snooker.available,
             "available": {
-                "yolo": self.yolo_pool.available,
+                "yolo": self.yolo_pool.available or self.custom_yolo_snooker.available,
                 "yolo_snooker": self.yolo_snooker.available,
                 "opencv_raw": True,
             },

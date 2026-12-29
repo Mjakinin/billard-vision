@@ -1,0 +1,4 @@
+.netlify/
+.env*
+.release/
+__pycache__/

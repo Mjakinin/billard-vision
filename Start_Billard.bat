@@ -1,14 +1,13 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal DisableDelayedExpansion
 chcp 65001 >nul
 title Billard Vision + Scoreboard Starter
 
-set "VISION_DIR=C:\Users\maxim\.gemini\antigravity\scratch\snooker-vision-tracker"
-set "APP_DIR=C:\Users\maxim\.gemini\antigravity\scratch\snooker-app"
-
-if not exist "%VISION_DIR%\.venv\Scripts\python.exe" (
-    if exist "%~dp0.venv\Scripts\python.exe" set "VISION_DIR=%~dp0"
-)
+set "VISION_DIR=%~dp0vision"
+set "APP_DIR=%~dp0scoreboard"
+set "BILLARD_CAMERA_CONFIG=%VISION_DIR%\data\source_config.json"
+if not exist "%VISION_DIR%\data" mkdir "%VISION_DIR%\data"
+if not exist "%BILLARD_CAMERA_CONFIG%" echo {}>"%BILLARD_CAMERA_CONFIG%"
 
 echo ============================================================
 echo   BILLARD VISION TRACKER + TV SCOREBOARD + ONLINE LIVE-SYNC
@@ -21,32 +20,18 @@ if not exist "%VISION_DIR%\.venv\Scripts\python.exe" (
     exit /b 1
 )
 
-REM --- Port-Check: alte blockierende Prozesse auf 8765 / 8766 / 4321 sauber erkennen ---
-for %%P in (8765 8766 4321) do (
-    set "BUSY_PID="
-    for /f "tokens=5" %%a in ('netstat -ano ^| findstr /R /C:":%%P .*LISTENING"') do (
-        if not defined BUSY_PID set "BUSY_PID=%%a"
-    )
-    if defined BUSY_PID (
-        echo [HINWEIS] Port %%P ist noch von PID !BUSY_PID! belegt - beende alten Prozess...
-        taskkill /PID !BUSY_PID! /T /F >nul 2>&1
-        timeout /t 1 /nobreak >nul
-        set "STILL_PID="
-        for /f "tokens=5" %%a in ('netstat -ano ^| findstr /R /C:":%%P .*LISTENING"') do (
-            if not defined STILL_PID set "STILL_PID=%%a"
-        )
-        if defined STILL_PID (
-            echo.
-            echo [WARNUNG] Port %%P wird noch von PID !STILL_PID! ^(Admin-Prozess^) blockiert!
-            echo   Bitte kurz im Task-Manager ^(Strg+Shift+Esc -^> Details -^> PID !STILL_PID!^)
-            echo   beenden und Start_Billard.bat danach erneut starten.
-            echo.
-            pause
-            exit /b 1
-        )
-    )
+REM Do not terminate unrelated processes or a match in progress.
+powershell -NoProfile -Command "if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port | Where-Object { $_ -in 8765,8766,4321 }) { exit 1 }"
+if errorlevel 1 (
+    echo Port 8765, 8766 oder 4321 belegt. Bitte die laufende Instanz zuerst mit Q beenden.
+    pause
+    exit /b 1
 )
-
+if not exist "%APP_DIR%\node_modules\.bin\astro.cmd" (
+    echo Bitte zuerst Setup_Billard.bat ausfuehren.
+    pause
+    exit /b 1
+)
 if exist "%USERPROFILE%\CameraProbe\Start_BillardCam.cmd" call "%USERPROFILE%\CameraProbe\Start_BillardCam.cmd"
 echo [1/2] Starte Vision-Server (8765) + Read-Only Online-Sync (8766) ...
 start "Billard Vision Tracker (Port 8765)" /min cmd /k "cd /d ""%VISION_DIR%"" && .venv\Scripts\python.exe -m app.run_server"
@@ -109,6 +94,10 @@ start "Billard Aufnahme + Fotos - Strg+C zum Stoppen" /D "%VISION_DIR%" cmd /d /
 goto MENU
 
 :PHONE
+if not exist "%USERPROFILE%\CameraProbe\MiA3-Steuerung.ps1" (
+    echo Optionale Mi-A3-Steuerung fehlt.
+    goto MENU
+)
 start "Mi A3 - BillardCam" powershell.exe -NoProfile -File "%USERPROFILE%\CameraProbe\MiA3-Steuerung.ps1"
 goto MENU
 
@@ -134,7 +123,6 @@ if errorlevel 1 (
 echo Beende Server und melde Online-Status sauber ab ...
 taskkill /FI "WINDOWTITLE eq Billard Vision Tracker (Port 8765)*" /T /F >nul 2>&1
 taskkill /FI "WINDOWTITLE eq Billard Scoreboard (Port 4321)*" /T /F >nul 2>&1
-taskkill /IM cloudflared.exe /F >nul 2>&1
 pushd "%VISION_DIR%" >nul 2>&1
 "%VISION_DIR%\.venv\Scripts\python.exe" -m app.live_tunnel --offline >nul 2>&1
 popd >nul 2>&1

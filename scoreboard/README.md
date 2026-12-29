@@ -1,8 +1,8 @@
 # Billard Scoreboard · Snooker, 8-Pool und Pyramide
 
-Diese Astro-App zeigt Spielstand, Spielerwechsel und Wertungen auf dem TV oder im Browser. Du kannst manuell werten oder den [Billard Vision Tracker](https://github.com/Mjakinin/snooker-vision-tracker) für die Kameraerkennung verbinden.
+Diese Astro-App zeigt Spielstand, Spielerwechsel und Wertungen auf dem TV oder im Browser. Du kannst manuell werten oder den [Billard Vision Tracker](../vision/) für die Kameraerkennung verbinden.
 
-<img width="1919" height="1079" alt="grafik" src="https://github.com/user-attachments/assets/c97e4566-9d63-43be-b923-2aaf7adb13e4" />
+![Scoreboard](../docs/images/scoreboard.png)
 
 ## Spielen
 
@@ -12,7 +12,7 @@ Diese Astro-App zeigt Spielstand, Spielerwechsel und Wertungen auf dem TV oder i
 
 ## Mit Kamera und Spielanalyse
 
-Der lokale Windows-Starter `Start_Billard.bat` im Tracker-Repo startet beide Anwendungen. Prüfe dort die Pfade zu den beiden Projektordnern. Das Scoreboard läuft üblicherweise auf Port 4321, Vision Studio auf Port 8765.
+Der lokale Windows-Starter `Start_Billard.bat` im Projektstamm startet beide Anwendungen. Das Scoreboard läuft üblicherweise auf Port 4321, Vision Studio auf Port 8765.
 
 - Mit **A** im Starter beginnt eine Aufnahme mit Trainingsbildern. **Strg+C** im Aufnahmefenster beendet sie. Das Scoreboard zeigt Dauer, Fotostand und Warnungen an.
 - Nach dem Speichern findest du das Video mit Stoßprotokoll und einblendbarer Erkennung unter [Vision Studio → Spielanalysen](http://127.0.0.1:8765/analysen). Die Analyse wertet das Video neu aus. Manuelle Korrekturen am Scoreboard fehlen in dieser Ansicht.
@@ -37,34 +37,6 @@ npm run preview
 
 ## Netlify
 
-Build Command:
+Die gemeinsame [netlify.toml](../netlify.toml) setzt das Basisverzeichnis auf `scoreboard`. Netlify baut dort mit Node.js 24 und `npm run build`, veröffentlicht `dist` und lädt die Funktion aus `netlify/functions`. Nur die Web-App läuft bei Netlify. Die Bildverarbeitung bleibt lokal.
 
-```bash
-npm run build
-```
-
-Publish Directory:
-
-```bash
-dist
-```
-
-Environment Variables werden nicht benoetigt.
-
-Die App nutzt statische Astro-Routen. Eine SPA-Redirect-Regel ist daher nicht erforderlich.
-
-## Custom Domain
-
-Geplante Domain:
-
-```text
-snooker.maxim.tk
-```
-
-Bei externem DNS muss ein CNAME fuer `snooker` auf die Netlify-Subdomain der Site gesetzt werden, zum Beispiel:
-
-```text
-snooker CNAME snooker-app.netlify.app
-```
-
-Danach in Netlify HTTPS/TLS fuer die Custom Domain aktivieren und `/scoreboard` direkt pruefen.
+Für die Live-Anzeige brauchen Tracker und Netlify-Funktion denselben Publikationsschlüssel bzw. dessen Prüfsumme. Eigene Schlüssel lokal verwahren und die Prüfsumme in der Funktion anpassen. Die URL der Funktion lässt sich am Tracker mit `LIVE_ENDPOINT_URL` konfigurieren. Die bestehende Zuschaueradresse bleibt bis zur Domainumstellung aktiv.

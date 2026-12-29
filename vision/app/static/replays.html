@@ -15,7 +15,7 @@ async function refresh(){
   const res=await fetch('/api/analysen',{cache:'no-store'});
   if(!res.ok)throw Error();
   const jobs=await res.json(),key=JSON.stringify(jobs);
-  statusLine.textContent=jobs.length?'':'Noch keine Aufnahmen. Mit A starten und erneut mit A beenden.';
+  statusLine.textContent=jobs.length?'':'Noch keine Aufnahmen. Mit A starten und mit Strg+C im Aufnahmefenster beenden.';
   if(key===previous)return;
   previous=key;main.replaceChildren();
   for(const j of jobs){

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
 
-// SHA-256 hash of Maxim's local 256-bit publish secret (raw key stays ONLY on the living-room PC).
+// SHA-256 hash of the local publish secret. Keep the key outside Git.
 const EXPECTED_KEY_HASH =
   "a925a1b53525b7df43590e2271e44175768d7a85e24a5e8801ba5dfddd264d1e";
 

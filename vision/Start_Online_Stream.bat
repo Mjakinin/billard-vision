@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
-title Snooker Online-Zuschauer-Stream (Read-Only Port 8766 -> snooker.maxim.tk)
+title Billard Online-Zuschauer-Stream (Read-Only Port 8766 -> snooker.maxim.tk)
 
 echo ============================================================
 echo   SNOOKER ONLINE ZUSCHAUER-STREAM (NUR ANSICHT / READ-ONLY)

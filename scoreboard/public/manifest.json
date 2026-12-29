@@ -1,7 +1,7 @@
 {
-  "name": "Snooker Scoreboard",
-  "short_name": "Snooker",
-  "description": "Live Snooker-Scoreboard für Runden mit Freunden: Spieler erfassen, Punkte buchen & Ranking.",
+  "name": "Billard Vision",
+  "short_name": "Billard Vision",
+  "description": "Live Billard-Scoreboard für Runden mit Freunden: Spieler erfassen, Punkte buchen & Ranking.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

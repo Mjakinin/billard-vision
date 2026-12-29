@@ -1,12 +1,12 @@
-# Startet Snooker Vision Tracker (Port 8765) und snooker-app (Port 4321) gleichzeitig
+# Startet Billard Vision (Port 8765) und scoreboard (Port 4321) gleichzeitig
 $visionDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$appDir = Join-Path (Split-Path -Parent $visionDir) "snooker-app"
+$appDir = Join-Path (Split-Path -Parent $visionDir) "scoreboard"
 
-Write-Host "Starte Snooker Vision Tracker auf http://localhost:8765 ..." -ForegroundColor Green
+Write-Host "Starte Billard Vision auf http://localhost:8765 ..." -ForegroundColor Green
 Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$visionDir'; .\.venv\Scripts\python.exe -m uvicorn app.server:app --host 0.0.0.0 --port 8765"
 
 if (Test-Path $appDir) {
-    Write-Host "Starte snooker-app Scoreboard auf http://localhost:4321/scoreboard ..." -ForegroundColor Cyan
+    Write-Host "Starte Scoreboard auf http://localhost:4321/scoreboard ..." -ForegroundColor Cyan
     Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$appDir'; npm run dev"
 }
 

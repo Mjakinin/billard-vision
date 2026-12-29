@@ -1,6 +1,6 @@
 # Billard Vision · Snooker, 8-Ball Pool & Russian Pyramid
 
-Real-time computer vision pipeline and live match adjudicator for **Snooker**, **8-Ball Pool**, and **Russian Pyramid**. A single overhead smartphone camera (or the built-in physics simulator) is rectified via homography, analyzed with a custom-trained **YOLO + CIE Lab** perception stack, tracked across shots and player occlusions, and synchronized in real time to the companion scoreboard web app ([`snooker-app`](https://github.com/Mjakinin/snooker-app)).
+Real-time computer vision pipeline and live match adjudicator for **Snooker**, **8-Ball Pool**, and **Russian Pyramid**. A single overhead smartphone camera (or the built-in physics simulator) is rectified via homography, analyzed with a custom-trained **YOLO + CIE Lab** perception stack, tracked across shots and player occlusions, and synchronized in real time to the companion scoreboard web app ([scoreboard](../scoreboard/)).
 
 <p align="center">
   <img src="docs/images/snooker-warped-debug.jpg" alt="Rectified overhead Snooker table with YOLO ball detection, Lab color classification, and calibrated pocket targets" width="100%" />
@@ -70,7 +70,7 @@ Occlusion-Aware Shot & Pocket Tracker (app/tracker.py)
 Match Rules & Game Session (app/game/session.py, app/game/rules.py)
   • Snooker, 8-Ball & Pyramid adjudication, respot verification, Undo
         │
-        ├──► Admin Vision Studio & WebSocket :8765 (app/server.py) ◄──► snooker-app Scoreboard
+        ├──► Admin Vision Studio & WebSocket :8765 (app/server.py) ◄──► Billard Scoreboard
         └──► Read-Only Spectator Server :8766 (app/viewer_server.py) ──► Cloudflare Tunnel (app/live_tunnel.py)
 ```
 
@@ -82,7 +82,7 @@ Match Rules & Game Session (app/game/session.py, app/game/rules.py)
 
 - **Python 3.11+** (tested on Python 3.13, Windows & Linux)
 - Optional: **NVIDIA GPU + CUDA** for fast YOLO inference (falls back to CPU / OpenCV automatically)
-- Optional: Companion scoreboard repo [`snooker-app`](https://github.com/Mjakinin/snooker-app) cloned next to this repository
+- The companion [scoreboard](../scoreboard/) is included in this repository.
 
 ### 1. Install Dependencies
 
@@ -109,9 +109,9 @@ Then open **Vision Studio** at **http://127.0.0.1:8765**.
 
 | Script | Purpose |
 | --- | --- |
-| `Start_Billard.bat` | Opens Vision Studio, Scoreboard and YOLO Label. Press A for video and photos (Ctrl+C in the recording window stops both), H for Mi A3 controls, Y for labels, V for the viewer, S for a stream link or Q to quit. |
+| [`Start_Billard.bat`](../Start_Billard.bat) | Opens Vision Studio, Scoreboard and YOLO Label. Press A for video and photos (Ctrl+C in the recording window stops both), H for Mi A3 controls, Y for labels, V for the viewer, S for a stream link or Q to quit. |
 | `Start_Online_Stream.bat` | Opens a read-only Cloudflare Quick Tunnel for port `8766` so remote viewers can follow live scores & camera stream without admin access. |
-| `start_scrcpy_handy.bat` | Optional wireless ADB/`scrcpy` helper for monitoring the mounted phone screen. |
+| `start_scrcpy_handy.bat` | Legacy helper for a Nothing Phone. The Mi A3 uses the optional external CameraProbe tools. |
 
 ---
 
@@ -171,7 +171,7 @@ The optional **Nur schwierige Frames** filter in Label Studio saves uncertain au
 ## Project Structure
 
 ```text
-snooker-vision-tracker/
+vision/
 ├── app/
 │   ├── calibration.py       # Table corner & pocket detection, homography warp, health/hand mask
 │   ├── classifier.py        # CIE Lab ball color classification & game-mode auto-detection

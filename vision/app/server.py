@@ -37,7 +37,7 @@ def load_source_config() -> dict:
     cfg = {"stream_url": DEFAULT_CAMERA_URL, "default_mode": "stream"}
     if SOURCE_CONFIG_PATH.exists():
         try:
-            raw = json.loads(SOURCE_CONFIG_PATH.read_text(encoding="utf-8"))
+            raw = json.loads(SOURCE_CONFIG_PATH.read_text(encoding="utf-8-sig"))
             if isinstance(raw, dict):
                 if raw.get("stream_url"):
                     cfg["stream_url"] = str(raw["stream_url"]).strip()
@@ -376,7 +376,7 @@ async def lifespan(_app: FastAPI):
     pipeline._event_loop = None
 
 
-app = FastAPI(title="Snooker Vision Tracker", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Billard Vision", version="1.0.0", lifespan=lifespan)
 app.include_router(replay.router)
 
 app.add_middleware(
