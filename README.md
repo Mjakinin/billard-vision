@@ -1,4 +1,4 @@
-# Billiard & Snooker Vision Tracker
+# Billard Vision · Snooker, 8-Ball Pool & Russian Pyramid
 
 Real-time computer vision pipeline and live match adjudicator for **Snooker**, **8-Ball Pool**, and **Russian Pyramid**. A single overhead smartphone camera (or the built-in physics simulator) is rectified via homography, analyzed with a custom-trained **YOLO + CIE Lab** perception stack, tracked across shots and player occlusions, and synchronized in real time to the companion scoreboard web app ([`snooker-app`](https://github.com/Mjakinin/snooker-app)).
 
@@ -17,7 +17,7 @@ Real-time computer vision pipeline and live match adjudicator for **Snooker**, *
 - **Hybrid Perception (Custom YOLO + CIE Lab Color Classification)**
   Runs a custom fine-tuned YOLO detector (`models/yolo_maxim_snooker.pt`, GPU-accelerated via CUDA when available, with OpenCV fallback paths) on the rectified top-down view and classifies ball colors in CIE Lab color space with an optional eyedropper color calibration tool for challenging basement/warm lighting.
 - **Occlusion-Safe Shot & Inventory Tracking**
-  Tracks ball identities, velocities, and pocket drops through a shot state machine (`IDLE → SHOT_IN_PROGRESS → SETTLING → ADJUDICATED`). When a player's arm or body occludes the overhead camera mid-shot, the tracker preserves the last unobstructed pre-shot layout, waits for a clear table, reconciles against the persistent ball inventory, and pauses for manual confirmation if any ambiguity remains.
+  Tracks ball identities, velocities, and pocket drops through a shot state machine (`IDLE → SHOT_IN_PROGRESS → SETTLING → ADJUDICATED`). When a player's arm or body occludes the overhead camera mid-shot, the tracker preserves the last unobstructed pre-shot layout, waits for a clear table, reconciles against the persistent ball inventory, and checks the result against the visible balls. Review ambiguous outcomes on the scoreboard.
 - **Server-Side Match Rules & Undo**
   Handles multi-ball pots, fouls, color-sequence rules, respot checks (Cue ball & Snooker colors), house rules (Snooker Easy −1 / Hard −4), simplified 8-Ball & Russian Pyramid scoring, full shot history with pre/post positions, and snapshot-based **Undo**.
 - **Built-in Vision Studio & YOLO Label Studio**
@@ -120,11 +120,23 @@ Then open **Vision Studio** at **http://127.0.0.1:8765**.
 1. **Calibrate once:** Click **Auto-Detect Tisch & Löcher** (or place the 4 table corners manually). Saved geometry reloads automatically on reconnect; resolution changes or camera obstruction lock scoring safely until the view recovers.
 2. **Start match & confirm rack:** Choose players and game mode. A complete rack locks automatically after stable frames, or confirm a partial starting inventory via **Startbestand bestätigen**. Once confirmed, the game mode stays locked until **Neues Spiel** — even across reconnects or restarts.
 3. **Play & respot:** Wait briefly after each shot for adjudication. Re-spotted colors or cue ball are verified automatically once stable (with a manual **Wieder aufgesetzt** button as fallback).
-4. **Conflict & Undo handling:** If an occlusion hides missing balls or causes an inventory conflict, scoring pauses for manual review. **Undo** restores the exact pre-shot match & inventory state.
+4. **Review decisions:** Wait for the ready signal. If the table is blocked, let the camera see the balls again. Use Undo and manual scoring to correct a wrong call.
+
+## Recording & automatic replay
+
+- In the Windows launcher, press **A** to record video at a target of **10 fps** and sample training frames. Stop with **Ctrl+C** in the recording window. The scoreboard displays recording status. Inspect the final status if the camera disconnects.
+- Once the server verifies a readable recording (including usable partial recordings), it queues an analysis. Keep the tracker running and install FFmpeg with libx264 on PATH. An interrupted analysis restarts on the next launch.
+- Open **Vision Studio → Spielanalysen** at [localhost:8765/analysen](http://127.0.0.1:8765/analysen). Select a shot, step through frames with the arrow keys, or pause at each decision. Toggle detector boxes, tracked balls, masks and pockets separately.
+- Replay uses the saved starting calibration, the game mode when recording ends and the models available at analysis time. It reconstructs a fresh two-player game with easy foul settings. Manual corrections and prior match history are absent. Start before the break and record one game mode per video for meaningful scores.
+- Original videos live under `data/uploads/`. Each analysis adds a rectified MP4, frame log and status under `data/replays/<recording>/`. Check `analysis.log` there if processing fails. Recording starts on request. There is no retroactive buffer.
 
 ---
 
-## Custom YOLO Training Workflow
+## Training by game mode
+
+Choose the game in YOLO Label Studio before editing or training. Review proposals and confirm labels. For 8-Ball, label the individual numbers, including stripes. The detector finds the balls, the pool classifier (`models/pool_colors.npz`) estimates their identity and the tracker checks consistency over time. Pyramid can use `models/yolo_pyramid.pt`. Keep a separate recording for evaluation before adding its frames to training.
+
+### Snooker detector training
 
 Large recordings (`data/`) and trained model weights (`models/`) are intentionally gitignored to keep the repository lightweight. To train or adapt the detector to your own table and lighting:
 
@@ -191,11 +203,13 @@ The test suite runs offline using isolated temporary data directories (never tou
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-All **72 unit & integration tests** cover homography health checks, occlusion preservation, pocket filtering, subtle shot detection, multi-ball pots, fouls, respot verification, mode locking, and Undo.
+The unit and integration tests cover homography health checks, occlusion preservation, pocket filtering, subtle shot detection, multi-ball pots, fouls, respot verification, mode locking, and Undo.
 
 ---
 
 ## Known Limitations
+
+- **First ball hit:** In Snooker and 8-Ball, verify first contact yourself. Pocketed balls and final positions cannot reliably establish collision order. In Free Pyramid, the tracker checks certain single pots for evidence of a second ball moving. This is a heuristic and does not verify every contact.
 
 - **First-contact / Free Ball / Foul & Miss:** Complex referee judgment calls in Snooker (such as subtle non-contact fouls or Free Ball nominations) remain under human confirmation.
 - **Exact spot accuracy:** Respot verification confirms a ball returned stably to the table, while exact millimeter spot placement is checked by the players.

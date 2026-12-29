@@ -68,6 +68,9 @@ class GameSession:
             return "hold", "Stoß prüfen"
         if self.pipe.paused:
             return "hold", "Pause"
+        if rack and rack["mode"] == "pyramid" and tr._pending_respots:
+            ball = "Gelbe" if "pyramid_cue" in tr._pending_respots else "Weiße"
+            return "stop", f"Foul · {ball} zurücklegen"
         if health.obstructed or health.level == "error":
             return "stop", "Kamerabild prüfen" if health.level == "error" else "Tisch freihalten"
         if health.hand_detected or tr._occluded_idle:
@@ -77,6 +80,8 @@ class GameSession:
         if tr.state == "SETTLING" or tr._idle_drop_confirm:
             return "wait", "Stoß wird geprüft"
         if not rack or not tr.assigner.locked:
+            if self._incomplete_triangle(counts):
+                return "wait", f"Dreieck prüfen · {counts['pyramid_white']}/15 Weiße"
             return "wait", "Aufstellung prüfen"
         state = self.store.state
         if ((rack["mode"] == "snooker" and state["snookerState"]["endgameIdx"] >= 6)
@@ -166,6 +171,15 @@ class GameSession:
     def _mode_known(self) -> bool:
         return self.pipe.game_mode_selection != "auto" or bool(self.pipe.game_mode_report.auto_detected)
 
+    def _incomplete_triangle(self, counts):
+        # A compact pyramid with a separate cue ball is a new rack. A
+        # scattered partial game can still resume automatically.
+        if (self.tracker.game_mode != "pyramid" or not counts.get("pyramid_cue")
+                or not 10 <= counts.get("pyramid_white", 0) < 15):
+            return False
+        pts = [(x, y) for c, x, y in self.tracker._current_positions() if c == "pyramid_white"]
+        return bool(pts) and all(max(axis) - min(axis) <= 150 for axis in zip(*pts))
+
     def auto_lock(self, counts):
         if not self.pipe.camera_enabled:
             return
@@ -174,9 +188,20 @@ class GameSession:
         if not self._mode_known():
             return
         mode = self.tracker.game_mode
+        if mode == "8ball" and self.pipe._stable_rack >= 8 and counts.get("white") == 1:
+            # Touching balls in the opening triangle can merge into one detection.
+            pts = self.tracker._current_positions()
+            pack = [(x, y) for c, x, y in pts if c != "white"]
+            cue = next(((x, y) for c, x, y in pts if c == "white"), None)
+            if (cue and 12 <= len(pack) <= 15
+                    and all(max(axis)-min(axis) <= 115 for axis in zip(*pack))
+                    and min(abs(x-cue[0]) for x, _ in pack) > 220):
+                self.lock(dict(GAME_INVENTORIES[mode]))
+                return
         if counts == GAME_INVENTORIES[mode] and self.pipe._stable_rack >= 18:
             self.lock(counts)
-        elif _playable_start_rack(mode, counts) and self.pipe._stable_rack >= 30:
+        elif (_playable_start_rack(mode, counts) and self.pipe._stable_rack >= 30
+              and not self._incomplete_triangle(counts)):
             self.lock(counts)
 
     def undo(self):
@@ -249,7 +274,12 @@ class GameSession:
                 expected[c] = max(0, expected[c] - 1)
             expected = Counter({k: v for k, v in expected.items() if v > 0})
             visible = Counter({k: v for k, v in visible.items() if v > 0})
-            if expected != visible:
+            # A break can reveal previously merged balls without a pot.
+            # Keep the rack intact when visibility improved across a real shot.
+            before = tr._shot_start_positions
+            revealed = (rack["mode"] == "8ball" and not items and visible["white"]
+                        and len(after) > len(before) >= 12 and not (visible - expected))
+            if expected != visible and not revealed:
                 differences = []
                 for label, delta in (("Fehlt", expected - visible), ("Zu viel", visible - expected)):
                     if delta:
@@ -287,6 +317,8 @@ class GameSession:
                         state["rack"]["pending"].remove(e.ball)
                     if e.ball in state["rack"].get("offTable", []):
                         state["rack"]["offTable"].remove(e.ball)
+                    if state["gameMode"] == "pyramid":
+                        state["rack"]["positions"] = self.tracker._current_positions()
                     if state["gameMode"] == "snooker":
                         state["snookerState"]["pendingRespots"] = list(state["rack"]["pending"])
                     self.commit(state)

@@ -105,7 +105,7 @@ if errorlevel 1 goto RECORD
 goto MENU
 
 :RECORD
-start "Billard Aufnahme + Fotos - Strg+C zum Stoppen" /D "%VISION_DIR%" "%VISION_DIR%\.venv\Scripts\python.exe" scripts\record_match_video.py --url http://127.0.0.1:8765 --fps 10 --max-minutes 15 --photos
+start "Billard Aufnahme + Fotos - Strg+C zum Stoppen" /D "%VISION_DIR%" cmd /d /c ".venv\Scripts\python.exe scripts\record_match_video.py --url http://127.0.0.1:8765 --fps 10 --photos & pause"
 goto MENU
 
 :PHONE
@@ -126,6 +126,11 @@ goto MENU
 
 :EXIT
 echo.
+"%VISION_DIR%\.venv\Scripts\python.exe" "%VISION_DIR%\scripts\record_match_video.py" --finish
+if errorlevel 1 (
+    echo Aufnahme konnte nicht sicher abgeschlossen werden. Bitte Aufnahmefenster pruefen.
+    goto MENU
+)
 echo Beende Server und melde Online-Status sauber ab ...
 taskkill /FI "WINDOWTITLE eq Billard Vision Tracker (Port 8765)*" /T /F >nul 2>&1
 taskkill /FI "WINDOWTITLE eq Billard Scoreboard (Port 4321)*" /T /F >nul 2>&1

@@ -58,6 +58,11 @@ class VideoSourceManager:
                     self._previous_jpeg = jpg
                     self._publish_frame(frame)
 
+    def recording_frame(self):
+        """Read a published camera frame without advancing the tracking cursor."""
+        with self._lock:
+            return self.last_received, self._latest_stream_frame if self.mode == "stream" else None
+
     def fresh_frame(self) -> bool:
         """Consume a publication only once. The capture thread replaces whole arrays."""
         if self.mode != "stream":

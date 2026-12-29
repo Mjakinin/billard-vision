@@ -1,0 +1,36 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vision Studio · Spielanalysen</title>
+<style>
+body{background:#091215;color:#e8f4f3;font:16px system-ui;margin:6vh auto;padding:0 4vw;max-width:950px}
+b,a{color:#74efc3}p,small{color:#a7bec1;line-height:1.6}section{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap;background:#112329;border:1px solid #244147;border-radius:12px;padding:20px;margin-top:12px}a{text-decoration:none;border:1px solid #438371;padding:9px 16px;border-radius:8px}a:hover{background:#16413a}
+</style>
+<b>VISION STUDIO</b><h1>Spielanalysen</h1>
+<p>Neue Aufnahmen werden nach dem Speichern automatisch ausgewertet. Die Analyse rekonstruiert das Spiel ab Videostart mit zwei Spielern ohne manuelle Korrekturen.</p>
+<main></main><small id="status" role="status">Lade Aufnahmen …</small>
+<script>
+const main=document.querySelector('main'),statusLine=document.querySelector('#status');
+let previous='';
+async function refresh(){
+ try{
+  const res=await fetch('/api/analysen',{cache:'no-store'});
+  if(!res.ok)throw Error();
+  const jobs=await res.json(),key=JSON.stringify(jobs);
+  statusLine.textContent=jobs.length?'':'Noch keine Aufnahmen. Mit A starten und erneut mit A beenden.';
+  if(key===previous)return;
+  previous=key;main.replaceChildren();
+  for(const j of jobs){
+   const row=document.createElement('section'),title=document.createElement('strong'),info=document.createElement('span');
+   const date=j.id.replace('maxim_live_match_','').replace(/^(....)(..)(..)_(..)(..)(..).*/,'$3.$2.$1 · $4:$5:$6');
+   title.textContent=({'8ball':'8-Pool',pyramid:'Pyramide',snooker:'Snooker'})[j.mode]+' · '+date;
+   info.textContent={queued:'Wartet',running:'Analyse läuft · '+j.progress+' %',error:'Fehler · siehe analysis.log im Aufnahmeordner',done:j.shots+' Stöße · '+j.frames+' Frames'}[j.state];
+   row.append(title,info);
+   if(j.state==='done'){
+    const a=document.createElement('a');a.href='/analysen/'+encodeURIComponent(j.id)+'/analyse';a.textContent='Analyse öffnen →';row.append(a);
+   }
+   main.append(row);
+  }
+ }catch{statusLine.textContent='Warte auf Vision Studio …'}
+ finally{setTimeout(refresh,3000)}
+}
+refresh();
+</script></html>

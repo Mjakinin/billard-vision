@@ -102,6 +102,35 @@ def _augment_edges(items):
     return count
 
 
+def export_split(items, split, directory, use_pockets, ball_classes) -> None:
+    for item_id, item in items:
+        src_img = DATA_DIR / "images" / f"{item_id}.jpg"
+        dst_img = directory / "images" / split / f"{item_id}.jpg"
+        shutil.copy2(src_img, dst_img)
+
+        w = float(item.get("width", 1000))
+        h = float(item.get("height", 520))
+        lines: List[str] = []
+        for box in item.get("boxes", []):
+            cls_name = str(box.get("cls", "")).lower()
+            if cls_name in ball_classes:
+                cid = 0
+                rad = max(8.0, min(26.0, float(box.get("r", 15.0))))
+            elif use_pockets and cls_name == POCKET_CLASS:
+                cid = 1
+                rad = max(12.0, min(36.0, float(box.get("r", 21.0))))
+            else:
+                continue
+            cx = max(0.0, min(1.0, float(box["x"]) / w))
+            cy = max(0.0, min(1.0, float(box["y"]) / h))
+            bw = min(1.0, (2.0 * rad) / w)
+            bh = min(1.0, (2.0 * rad) / h)
+            lines.append(f"{cid} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}")
+        (directory / "labels" / split / f"{item_id}.txt").write_text(
+            "\n".join(lines) + ("\n" if lines else ""),
+            encoding="utf-8",
+        )
+
 def build_yolo_dataset() -> tuple[Path, int, int, bool]:
     if not META_PATH.exists():
         raise RuntimeError("Noch keine gelabelten Bilder gefunden.")
@@ -113,7 +142,7 @@ def build_yolo_dataset() -> tuple[Path, int, int, bool]:
     verified = [
         (item_id, item)
         for item_id, item in meta.items()
-        if item_id not in holdout and item.get("verified") and (DATA_DIR / "images" / f"{item_id}.jpg").exists()
+        if item_id not in holdout and item.get("game_mode", "snooker") == "snooker" and item.get("verified") and (DATA_DIR / "images" / f"{item_id}.jpg").exists()
     ]
     if len(verified) < 8:
         raise RuntimeError(
@@ -133,37 +162,8 @@ def build_yolo_dataset() -> tuple[Path, int, int, bool]:
 
     train_items, val_items = _split_sessions(dataset_items)
 
-    def _export_split(items: List[tuple[str, dict]], split: str) -> None:
-        for item_id, item in items:
-            src_img = DATA_DIR / "images" / f"{item_id}.jpg"
-            dst_img = EXPORT_DIR / "images" / split / f"{item_id}.jpg"
-            shutil.copy2(src_img, dst_img)
-
-            w = float(item.get("width", 1000))
-            h = float(item.get("height", 520))
-            lines: List[str] = []
-            for box in item.get("boxes", []):
-                cls_name = str(box.get("cls", "")).lower()
-                if cls_name in BALL_CLASSES:
-                    cid = 0
-                    rad = max(8.0, min(26.0, float(box.get("r", 15.0))))
-                elif use_pockets and cls_name == POCKET_CLASS:
-                    cid = 1
-                    rad = max(12.0, min(36.0, float(box.get("r", 21.0))))
-                else:
-                    continue
-                cx = max(0.0, min(1.0, float(box["x"]) / w))
-                cy = max(0.0, min(1.0, float(box["y"]) / h))
-                bw = min(1.0, (2.0 * rad) / w)
-                bh = min(1.0, (2.0 * rad) / h)
-                lines.append(f"{cid} {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}")
-            (EXPORT_DIR / "labels" / split / f"{item_id}.txt").write_text(
-                "\n".join(lines) + ("\n" if lines else ""),
-                encoding="utf-8",
-            )
-
-    _export_split(train_items, "train")
-    _export_split(val_items, "val")
+    export_split(train_items, "train", EXPORT_DIR, use_pockets, BALL_CLASSES)
+    export_split(val_items, "val", EXPORT_DIR, use_pockets, BALL_CLASSES)
 
     yaml_lines = [
         f"path: {EXPORT_DIR.resolve().as_posix()}",
@@ -191,12 +191,12 @@ def auto_fill_pockets(epochs: int = 35, imgsz: int = 1024) -> int:
     labeled = [
         (k, v)
         for k, v in meta.items()
-        if _count_pockets(v) >= 6 and (DATA_DIR / "images" / f"{k}.jpg").exists()
+        if v.get("game_mode", "snooker") == "snooker" and _count_pockets(v) >= 6 and (DATA_DIR / "images" / f"{k}.jpg").exists()
     ]
     targets = [
         (k, v)
         for k, v in meta.items()
-        if _count_pockets(v) < 6 and (DATA_DIR / "images" / f"{k}.jpg").exists()
+        if v.get("game_mode", "snooker") == "snooker" and _count_pockets(v) < 6 and (DATA_DIR / "images" / f"{k}.jpg").exists()
     ]
     if len(labeled) < 6:
         raise RuntimeError(

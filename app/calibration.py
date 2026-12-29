@@ -744,6 +744,24 @@ class TableCalibrator:
         self.save()
         return proto
 
+    def filter_pool_rails(self, mask):
+        """Remove long, narrow side rails without erasing a hand crossing the rail."""
+        if mask is None or len(self.config.pockets) != 6:
+            return mask
+        h, w = mask.shape
+        xs = sorted(p.x for p in self.config.pockets)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        result = mask
+        for contour in contours:
+            x, _, width, height = cv2.boundingRect(contour)
+            if height < .55*h or width > .05*w:
+                continue
+            if x+width <= xs[1]+.012*w or x >= xs[-2]-.012*w:
+                if result is mask:
+                    result = mask.copy()
+                cv2.drawContours(result, [contour], -1, 0, cv2.FILLED)
+        return result
+
     def detect_hand_mask(
         self, raw_shape: Tuple[int, int], warped: np.ndarray, lab_frame: Optional[np.ndarray] = None
     ) -> Tuple[np.ndarray, bool]:

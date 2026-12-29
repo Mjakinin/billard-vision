@@ -1041,6 +1041,27 @@ def test_pyramid_warm_led_autodetect_and_white_ball_cue_shot(tmp_path):
     assert any(e.type == "shot_ended" and not e.switch_turn for e in evs)
 
 
+def test_pyramid_glancing_contact_requires_nearby_confirmed_pot_and_outward_shift():
+    from types import SimpleNamespace
+    from app.tracker import ShotAndPocketTracker
+
+    tracker = ShotAndPocketTracker(game_mode="pyramid")
+    tracker._baseline_positions = [("pyramid_white", 918, 470)]
+    lost = SimpleNamespace(track_id=21, last_x=944, last_y=469)
+    tracker._shot_disappearances = [lost]
+
+    def contact(x, y, track_id=21):
+        return tracker._pyramid_glancing_contact([("pyramid_white", x, y)], {track_id})
+
+    assert contact(915, 470)
+    assert not contact(917, 470)  # detector jitter
+    assert not contact(921, 470)  # toward the pocket
+    assert not contact(918, 474)  # sideways
+    assert not contact(915, 470, 8)
+    lost.last_x = 970
+    assert not contact(915, 470)
+
+
 def test_pyramid_no_contact_foul_vs_valid_stop_shot(tmp_path):
     """Direct pot with zero other ball movement = Foul (0 pts, respot 1 ball, switch); stop-shot = valid +1!"""
     from app.calibration import TableCalibrator

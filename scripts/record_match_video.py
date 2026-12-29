@@ -1,100 +1,59 @@
-"""
-Records a clean raw live-match MP4 directly from the local Vision Server RAM snapshot
-(`/api/snapshot/raw_clean`) at ~10 FPS with ZERO extra load on the phone Wi-Fi!
-The resulting MP4 in `data/uploads/` can be replayed offline inside Vision Studio to
-reproduce & verify full games (shots, pots, fouls, respots, turn switches).
-"""
-
-from __future__ import annotations
-
+"""Start a local server recording. Ctrl+C finalizes and verifies the video."""
 import argparse
+import json
 import signal
-import threading
 import time
-import urllib.request
-from pathlib import Path
-
-import cv2
-import numpy as np
-
-_stop = False
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 
-def _handle_sig(_sig, _frame) -> None:
-    global _stop
-    _stop = True
-
-
-def main() -> None:
+def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", default="http://192.168.0.125:8765")
-    parser.add_argument("--fps", type=float, default=10.0)
-    parser.add_argument("--max-minutes", type=float, default=12.0)
-    parser.add_argument("--out", default="")
-    parser.add_argument("--photos", action="store_true", help="Run the YOLO photo sampler alongside the recording")
+    parser.add_argument("--url", default="http://127.0.0.1:8765")
+    parser.add_argument("--fps", type=int, default=10)
+    parser.add_argument("--max-minutes", type=float, default=0, help="0 = ohne Zeitlimit")
+    parser.add_argument("--photos", action="store_true")
+    parser.add_argument("--finish", action="store_true", help="Laufende Aufnahme vor dem Beenden sichern")
     args = parser.parse_args()
+    stopping = False
 
-    signal.signal(signal.SIGINT, _handle_sig)
-    signal.signal(signal.SIGTERM, _handle_sig)
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
 
-    out_dir = Path("data/uploads")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = (
-        Path(args.out)
-        if args.out
-        else out_dir / f"maxim_live_match_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
-    )
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
 
-    writer = None
-    frames = 0
-    max_frames = int(args.fps * 60.0 * args.max_minutes)
-    period = 1.0 / max(1.0, args.fps)
-    t_start = time.perf_counter()
+    def call(path):
+        req = Request(args.url + "/api/recording/" + path, method="POST",
+                      headers={"X-Billard-Recorder": "1"})
+        with urlopen(req, timeout=30 if args.finish else 5) as response:
+            return json.load(response)
 
-    print(f"Recording clean live match MP4 -> {out_path} ({args.fps:.0f} FPS, max {args.max_minutes:.0f} min)...", flush=True)
-    sampler = None
-    stop = threading.Event()
-    if args.photos:
-        from auto_capture_yolo_frames import sample_frames
-        sampler = threading.Thread(target=sample_frames, args=(args.url, args.max_minutes, stop), daemon=True)
-        sampler.start()
     try:
-        while not _stop and frames < max_frames and time.perf_counter() - t_start < 60 * args.max_minutes:
-            t0 = time.perf_counter()
-            try:
-                data = urllib.request.urlopen(
-                    f"{args.url}/api/snapshot/raw_clean", timeout=3
-                ).read()
-                img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-                if img is not None:
-                    if writer is None:
-                        h, w = img.shape[:2]
-                        writer = cv2.VideoWriter(
-                            str(out_path),
-                            cv2.VideoWriter_fourcc(*"mp4v"),
-                            args.fps,
-                            (w, h),
-                        )
-                        print(f"  Stream locked: {w}x{h}", flush=True)
-                    writer.write(img)
-                    frames += 1
-                    if frames % 100 == 0:
-                        elapsed = time.perf_counter() - t_start
-                        print(f"  Recorded {frames} frames ({elapsed:.0f}s) -> {out_path.name}", flush=True)
-            except Exception as exc:
-                print(f"  [warn] {exc}", flush=True)
-                time.sleep(0.5)
-            dt = time.perf_counter() - t0
-            if dt < period:
-                time.sleep(period - dt)
-    finally:
-        stop.set()
-        if writer is not None:
-            writer.release()
-        if sampler:
-            sampler.join(timeout=6)
-        print(f"Finished recording {frames} frames to {out_path}", flush=True)
+        if args.finish:
+            info = call("finish")
+            if info["state"] != "idle":
+                print(info["message"], info["filename"], flush=True)
+            return int(info["state"] == "error")
+        info = call(f"start?fps={args.fps}&minutes={args.max_minutes}&photos={int(args.photos)}")
+        token = info["token"]
+        print("Strg+C zum Stoppen und Prüfen |", info["filename"], flush=True)
+        while True:
+            status = info["message"] or "REC"
+            print(f"{status} | {info['seconds']} s | {info['frames']} Bilder | {info['photos']} Fotos {info['warning']}", flush=True)
+            if info["state"] in ("done", "error", "warning"):
+                return 0 if info["state"] == "done" else 1
+            time.sleep(.5 if stopping else 1)
+            info = call(("stop" if stopping else "pulse") + "?token=" + token)
+    except HTTPError as exc:
+        print("Aufnahme nicht gestartet oder getrennt:", exc.read().decode("utf8", "replace"))
+    except OSError as exc:
+        if args.finish and isinstance(getattr(exc, "reason", None), ConnectionRefusedError):
+            return 0
+        print("Vision-Server nicht erreichbar:", exc)
+    return 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

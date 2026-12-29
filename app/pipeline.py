@@ -619,7 +619,7 @@ class VisionPipeline:
         computes the rock-steady median (x, y, radius) per pocket, locks them (0px jitter during play),
         and persists them to calibration.json!
         """
-        custom_det = self.detector.custom_yolo_snooker
+        custom_det = self.detector.table_detector(self.tracker.game_mode)
         if self._yolo_pockets_locked or not custom_det.has_pocket_class:
             return
         raw_pockets = list(custom_det.latest_yolo_pockets)
@@ -748,6 +748,9 @@ class VisionPipeline:
         warped = self.calibrator.warp(raw)
         lab = cv2.cvtColor(warped, cv2.COLOR_BGR2LAB)
         hand_mask, hand_detected = self.calibrator.detect_hand_mask(raw.shape, warped, lab)
+        if hand_detected and self.tracker.game_mode == "8ball":
+            hand_mask = self.calibrator.filter_pool_rails(hand_mask)
+            hand_detected = bool(cv2.countNonZero(hand_mask))
         health = self.calibrator.check_live_health(raw.shape, warped, hand_detected, lab)
         # Android settings and standby can have the same luminance as dark cloth.
         # Verify green chroma in the playing area, independent of ball detections.

@@ -4,6 +4,9 @@ import asyncio
 import json
 import os
 import threading
+import time
+from app.recording import Recording
+from app import replay
 from collections import deque
 from copy import deepcopy
 from app.game.session import GameSession
@@ -12,7 +15,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional, Set
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -20,6 +23,7 @@ from pydantic import BaseModel
 from app.models import BallColor, DetectorBackend, GameMode, GameModeSelection, PocketId, Point2D, VisionEvent
 from app.pipeline import VisionPipeline
 from app import photo_sampling as sampling
+from app import pool_colors
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("VISION_DATA_DIR", BASE_DIR / "data"))
@@ -361,12 +365,19 @@ async def lifespan(_app: FastAPI):
             daemon=True,
             name="auto-connect-camera",
         ).start()
+    replay_task = asyncio.create_task(replay.worker())
     yield
+    replay_task.cancel()
+    await asyncio.gather(replay_task, return_exceptions=True)
+    if _recording and not _recording.task.done():
+        _recording.stop.set()
+        await _recording.task
     pipeline.stop()
     pipeline._event_loop = None
 
 
 app = FastAPI(title="Snooker Vision Tracker", version="1.0.0", lifespan=lifespan)
+app.include_router(replay.router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -672,6 +683,7 @@ async def yolo_label_items():
                 {
                     "id": item_id,
                     "frame_number": numbers[item_id],
+                    "game_mode": item.get("game_mode", "snooker"),
                     "image_url": f"/api/yolo-label/img/{item_id}.jpg",
                     "width": item.get("width", 1000),
                     "height": item.get("height", 520),
@@ -683,6 +695,7 @@ async def yolo_label_items():
     return {
         "items": items,
         "custom_yolo_active": pipeline.detector.custom_yolo_snooker.available,
+        "pool_colors_loaded": getattr(pipeline.detector.custom_yolo_snooker, "pool_model", None) is not None,
         "snooker_colors_loaded": pipeline.detector.custom_yolo_snooker.color_model is not None,
         "custom_yolo_has_pockets": getattr(pipeline.detector.custom_yolo_snooker, "has_pocket_class", False),
         "train_status": _read_yolo_train_status(),
@@ -696,17 +709,22 @@ _label_model = None
 _label_version = None
 
 
-def _label_balls(frame, pockets=None, *, hard_only=False):
+def _label_balls(frame, pockets=None, *, hard_only=False, game_mode="snooker"):
     from app.calibration import TableCalibrator, label_pockets
     from app.classifier import GlobalBallAssigner
     from app.detector import CustomWarpedYOLODetector
 
     global _label_model, _label_version
     weights = BASE_DIR / "models" / "yolo_maxim_snooker.pt"
+    special = weights.with_name("yolo_pyramid.pt")
+    if game_mode == "pyramid" and special.is_file():
+        weights = special
     with _inference_lock:
         if not weights.exists():
             return []
         version = weights.stat().st_mtime_ns
+        if weights == special:
+            version = (game_mode, version)
         if _label_version != version:
             model = CustomWarpedYOLODetector(weights)
             if not model.available:
@@ -715,6 +733,13 @@ def _label_balls(frame, pockets=None, *, hard_only=False):
         calibration = TableCalibrator(DATA_DIR / "calibration.json")
         if pockets is not None:
             calibration.config.pockets = label_pockets(calibration.config.pockets, pockets)
+        if game_mode in ("pyramid", "8ball"):
+            balls, _ = _label_model.detect_warped_with_appearances(frame, calibration, game_mode=game_mode)
+            if hard_only and not any(b.confidence < .65 or b.radius < 15 for b in balls):
+                return []
+            if game_mode == "8ball":
+                return pool_colors.proposals(balls)
+            return [{"cls": b.color, "x": b.x, "y": b.y, "r": b.radius} for b in balls]
         balls, apps = _label_model.detect_warped_with_appearances(frame, calibration)
         # Independent full snooker rack, never the active game's remaining inventory.
         assignments = GlobalBallAssigner("snooker").assign(
@@ -758,7 +783,7 @@ def redetect_open(ids: List[str]):
             if frame is None:
                 continue
             pockets = [b for b in item["boxes"] if b["cls"] == "pocket"]
-            balls = _label_balls(frame, pockets)
+            balls = _label_balls(frame, pockets, game_mode=item.get("game_mode", "snooker"))
             if balls:
                 proposals[key] = balls + pockets
         with _yolo_label_lock:
@@ -798,10 +823,8 @@ async def sample_state():
 
 @app.post("/api/yolo-label/capture")
 async def yolo_label_capture(hard_only: bool = False, sample: str = ''):
-    import cv2
-    import time as _time
-
     with pipeline._lock:
+        mode = pipeline.locked_mode or pipeline.tracker.game_mode
         if sample:
             health = pipeline.latest_health
             expected = {"motion": "SHOT_IN_PROGRESS", "rest": "IDLE"}.get(sample)
@@ -813,12 +836,19 @@ async def yolo_label_capture(hard_only: bool = False, sample: str = ''):
     if warped is None:
         raise HTTPException(status_code=503, detail="Noch kein Live-Kamerabild verfügbar.")
 
+    return await _save_label_frame(warped, mode, hard_only, sample)
+
+
+async def _save_label_frame(warped, mode, hard_only, sample, pockets=None):
+    import cv2
+    import time as _time
+
     if sample:
         preview = sampling.sample_preview(warped)
         for previous, _ in reversed(_sample_history):
             if sampling.similar_sample(preview, previous):
                 return {"skipped": "Gleiche Tischlage"}
-    proposed = await asyncio.to_thread(_label_balls, warped, hard_only=hard_only)
+    proposed = await asyncio.to_thread(_label_balls, warped, hard_only=hard_only, game_mode=mode)
     if sample and (not proposed or any(sampling.same_layout(proposed, boxes) for _, boxes in _sample_history)):
         return {"skipped": "Keine neue Tischlage"}
     if hard_only:
@@ -834,7 +864,7 @@ async def yolo_label_capture(hard_only: bool = False, sample: str = ''):
     img_dir.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(img_dir / f"{item_id}.jpg"), warped, [int(cv2.IMWRITE_JPEG_QUALITY), 95]):
         raise HTTPException(500, "Frame konnte nicht gespeichert werden.")
-    for p in pipeline.calibrator.config.pockets:
+    for p in pockets if pockets is not None else pipeline.calibrator.config.pockets:
         proposed.append(
             {
                 "cls": "pocket",
@@ -845,6 +875,7 @@ async def yolo_label_capture(hard_only: bool = False, sample: str = ''):
         )
 
     entry = {
+        "game_mode": mode,
         "width": ww,
         "height": wh,
         "boxes": proposed,
@@ -868,6 +899,51 @@ async def yolo_label_capture(hard_only: bool = False, sample: str = ''):
             **entry,
         },
     }
+
+
+_recording = None
+
+
+async def _auto_sample(sampler):
+    kind = sampler.choose(await sample_state(), time.monotonic())
+    if kind:
+        return await yolo_label_capture(sample=kind)
+
+
+@app.post("/api/recording/{action}")
+async def recording_control(action: str, request: Request, token: str = "", fps: int = 10,
+                            minutes: float = 0, photos: bool = True):
+    global _recording
+    if (not request.client or request.client.host not in ("127.0.0.1", "::1")
+            or request.headers.get("origin") or request.headers.get("X-Billard-Recorder") != "1"):
+        raise HTTPException(403, "Nur am Aufnahme-PC verfügbar")
+    if action == "finish":
+        # The launcher must let OpenCV close the MP4 before terminating the server.
+        rec = _recording
+        if not rec or rec.task.done():
+            return {"state": "idle"}
+        rec.stop.set()
+        await asyncio.shield(rec.task)
+        return rec.status()
+    if action == "start":
+        if _recording and not _recording.task.done():
+            raise HTTPException(409, "Aufnahme läuft bereits. Im Aufnahmefenster mit Strg+C stoppen.")
+        if not 1 <= fps <= 30 or not 0 <= minutes <= 1440:
+            raise HTTPException(400, "Ungültige Aufnahmedauer oder Bildrate")
+        _sample_history.clear()
+        rec = _recording = Recording(UPLOAD_DIR, fps, minutes, photos)
+        rec.task = asyncio.create_task(rec.run(pipeline, load_source_config()["stream_url"],
+                                               ws_manager.broadcast_json, _save_label_frame, _auto_sample, replay.enqueue))
+        return dict(token=rec.id, **rec.status())
+    rec = _recording
+    if not rec or rec.id != token:
+        raise HTTPException(404, "Keine passende Aufnahme")
+    if action == "stop":
+        rec.stop.set()
+    elif action != "pulse":
+        raise HTTPException(404, "Unbekannte Aktion")
+    rec.pulse = time.monotonic()
+    return rec.status()
 
 
 @app.post("/api/yolo-label/save")
@@ -933,6 +1009,10 @@ async def yolo_label_apply_pockets_session(req: YoloApplyPocketsRequest):
                 raise HTTPException(400, "Keine Bilder im angegebenen Bereich.")
         else:
             targets = _camera_session(meta, req.id, req.window_ms)
+        mode = meta[req.id].get("game_mode", "snooker")
+        targets = [k for k in targets if meta[k].get("game_mode", "snooker") == mode]
+        if not targets:
+            raise HTTPException(400, "Keine Bilder dieser Spielart im Bereich.")
 
         from datetime import datetime
         backup = YOLO_SNOOKER_DIR / "backups"
@@ -1088,7 +1168,38 @@ def _activate_training(run, decision):
     return " · ".join(messages)
 
 
-def _run_custom_yolo_train_bg() -> None:
+def _train_pool(run, meta):
+    import shutil
+    from scripts.train_pool_colors import train
+    global _label_version
+
+    models = BASE_DIR / "models"
+    report = train(meta, YOLO_SNOOKER_DIR, models, run, DATA_DIR / "calibration.json")
+    old, new = report["old"], report["new"]
+    accepted = report["accepted"]
+    if accepted:
+        src = run / "pool_colors.npz"
+        target = models / src.name
+        model = pool_colors.PoolColors(src)
+        if target.exists():
+            shutil.copy2(target, run / "previous_pool_colors.npz")
+        stage = target.with_suffix(".npz.next")
+        shutil.copyfile(src, stage)
+        with _inference_lock, pipeline.frame_lock:
+            stage.replace(target)
+            pipeline.detector.custom_yolo_snooker.pool_model = model
+            _label_version = None
+    action = "Neue Farb-KI aktiv" if accepted else "Bisherige Erkennung bleibt aktiv"
+    message = (f"{action} · {len(report['test'])} Testbilder, {new['balls']} Kugeln · "
+               f"Nummer richtig {old['exact']} → {new['exact']} · Gruppe richtig "
+               f"{old['groups']} → {new['groups']}")
+    if report["skipped"]:
+        message += " · Doppelte oder fehlende Labels prüfen in " + ", ".join(map(str, report["skipped"][:10]))
+    return dict(state="done", message=message, progress=100, run=run.name, mode="8ball",
+                pool_colors_loaded=pipeline.detector.custom_yolo_snooker.pool_model is not None)
+
+
+def _run_custom_yolo_train_bg(mode="snooker", pool_meta=None) -> None:
     global _yolo_train_running
     import subprocess
     import sys
@@ -1097,7 +1208,15 @@ def _run_custom_yolo_train_bg() -> None:
     try:
         run = YOLO_SNOOKER_DIR / "training_runs" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         run.mkdir(parents=True)
+        if pool_meta is not None:
+            status = _train_pool(run, pool_meta)
+            return
         with (run / "training.log").open("wb") as log:
+            if mode != "snooker":
+                subprocess.run([sys.executable, "-u", "scripts/train_variant.py", str(run), mode],
+                               cwd=BASE_DIR, stdout=log, stderr=subprocess.STDOUT, check=True,
+                               env=dict(os.environ, PYTHONUTF8="1"))
+                return
             subprocess.run([sys.executable, "-u", "scripts/train_pair.py", str(run)],
                            cwd=BASE_DIR, stdout=log, stderr=subprocess.STDOUT, check=True,
                            env=dict(os.environ, PYTHONUTF8="1"))
@@ -1107,15 +1226,19 @@ def _run_custom_yolo_train_bg() -> None:
                       progress=100, run=run.name,
                       snooker_colors_loaded=pipeline.detector.custom_yolo_snooker.color_model is not None)
     except Exception as exc:
-        status = dict(state="error", message=f"Training fehlgeschlagen ({exc})", progress=0)
-    try:
-        YOLO_SNOOKER_STATUS.write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
+        status = dict(state="error", message=f"Training fehlgeschlagen ({exc})", progress=0, mode=mode)
     finally:
-        _yolo_train_running = False
+        try:
+            if "status" in locals():
+                YOLO_SNOOKER_STATUS.write_text(json.dumps(status, ensure_ascii=False), encoding="utf-8")
+        finally:
+            _yolo_train_running = False
 
 
 @app.post("/api/yolo-label/train")
-async def yolo_label_train():
+async def yolo_label_train(mode: str = "snooker", detector_only: bool = False):
+    if mode not in ("snooker", "pyramid", "8ball"):
+        raise HTTPException(400, "Unbekannte Spielart.")
     if _relabel_lock.locked():
         raise HTTPException(409, "Neuerkennung läuft noch.")
     global _yolo_train_running
@@ -1124,7 +1247,21 @@ async def yolo_label_train():
     with _yolo_label_lock:
         meta = _load_yolo_meta()
         holdout = set(json.loads((BASE_DIR / "scripts" / "holdout.json").read_text()))
-        verified_n = sum(1 for k, v in meta.items() if k not in holdout and v.get("verified"))
+        verified_n = sum(1 for k, v in meta.items() if k not in holdout and v.get("game_mode", "snooker") == mode
+                         and v.get("verified") and (mode == "snooker" or
+                         sum(b["cls"] == "pocket" for b in v["boxes"]) == 6))
+    pool_meta = None
+    if mode == "8ball" and not detector_only:
+        from scripts.train_pool_colors import eligible
+        rows, skipped = eligible(meta)
+        verified_n = len(rows)
+        if verified_n < pool_colors.MIN_FRAMES:
+            hint = f" Prüfe Frames {skipped[:8]}." if skipped else ""
+            raise HTTPException(400, f"Mindestens {pool_colors.MIN_FRAMES} bestätigte 8-Pool-Bilder "
+                                     f"mit eindeutigen Nummern nötig (aktuell {verified_n})." + hint)
+        pool_meta = meta
+    elif mode != "snooker" and verified_n < 20:
+        raise HTTPException(400, f"Mindestens 20 bestätigte Bilder mit sechs Taschen nötig (aktuell {verified_n}).")
     if verified_n < 8:
         raise HTTPException(
             status_code=400,
@@ -1134,13 +1271,16 @@ async def yolo_label_train():
     YOLO_SNOOKER_DIR.mkdir(parents=True, exist_ok=True)
     init_status = {
         "state": "preparing",
-        "message": f"Starte YOLO und Farb-KI ({verified_n} Bilder)…",
+        "mode": mode,
+        "message": (f"Teste 8-Pool-Farb-KI mit {verified_n} Bildern …" if pool_meta is not None else
+                    f"Starte YOLO und Farb-KI ({verified_n} Bilder)…" if mode == "snooker"
+                    else f"Trainiere und teste {mode} ({verified_n} Bilder)…"),
         "progress": 3.0,
     }
     YOLO_SNOOKER_STATUS.write_text(
         json.dumps(init_status, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-    threading.Thread(target=_run_custom_yolo_train_bg, daemon=True, name="train-maxim-yolo").start()
+    threading.Thread(target=_run_custom_yolo_train_bg, args=(mode, pool_meta), daemon=True, name="train-maxim-yolo").start()
     return {"ok": True, "status": init_status}
 
 
@@ -1412,6 +1552,8 @@ async def websocket_endpoint(ws: WebSocket):
             snapshot = match_message(initial=True)
             snapshot["state"] = {**snapshot["state"], "gameMode": mode}
         await ws.send_json(snapshot)
+        if _recording and not _recording.task.done():
+            await ws.send_json(_recording.status())
         gm_evt = VisionEvent(
             type="game_mode",
             game_mode=mode,

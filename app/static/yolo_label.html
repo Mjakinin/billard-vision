@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Custom YOLO Snooker Studio – RTX 4070 SUPER</title>
+  <title>YOLO Label Studio – RTX 4070 SUPER</title>
   <style>
     :root {
       --bg: #08120e;
@@ -375,24 +375,37 @@
     #redetect-panel p { line-height:1.5; font-size:14px; }
     #redetect-panel button:disabled { opacity:.5; }
     #redetect-result:empty { display:none; }
+    .modes {display:inline-flex; padding:3px; border:1px solid #335747; border-radius:24px; background:#071510}
+    .modes a {padding:7px 13px; font-size:13px; font-weight:650; color:#bcd3c8; text-decoration:none; border-radius:20px}
+    .modes a:hover {background:#224838}
+    .modes a[aria-current] {background:#5eead4; color:#05291e; box-shadow:0 1px 5px #0005}
+    body.pool .red-stepper {background:#123434;border-color:#207568;color:#99f6e4}
+    body:not(.pool) #btn-copy-next, body.pool #btn-red-mode {display:none}
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
       <a class="btn" href="/">← Studio</a>
-      <h1>🎯 Custom YOLO Snooker Studio</h1>
+      <h1>🎯 YOLO Label Studio</h1>
       <span id="model-badge" class="badge">Standard YOLO aktiv</span>
       <span id="progress-badge" class="badge">0 / 0 bestätigt</span>
       <span id="pockets-badge" class="badge cyan">🕳️ 0 / 0 mit 6 Löchern</span>
     </div>
     <div class="controls">
+      <nav class="modes" aria-label="Spielart">
+        <a data-mode="snooker" href="?mode=snooker">Snooker</a>
+        <a data-mode="pyramid" href="?mode=pyramid">Pyramide</a>
+        <a data-mode="8ball" href="?mode=8ball">8-Pool</a>
+      </nav>
+      <a id="open-filter" style="color:#5eead4;font-weight:600"></a>
       <a id="review-back" href="/yolo-label" style="display:none;color:#5eead4"></a>
       <button id="btn-capture" class="primary">📸 1 Bild knipsen</button>
       <button id="btn-autocap">⏺ Auto-Capture (2.5s)</button>
       <label title="Auto-Capture überspringt sichere Erkennungen und fast identische Tischlagen. Einzelbilder werden immer gespeichert."><input type="checkbox" id="hard-only"> Nur schwierige Frames</label>
       <button id="btn-redetect" title="Nur offene Bilder ab der gewählten Nummer. Löcher bleiben erhalten.">Offene Frames neu erkennen</button>
       <span id="redetect-result" role="status"></span>
+      <button id="btn-pool-yolo" style="display:none" title="Separater, längerer Test für Kugelpositionen und Löcher. Keine automatische Übernahme.">YOLO separat testen</button>
       <button id="btn-train" class="gold">🚀 YOLO + Farb-KI trainieren</button>
     </div>
   </header>
@@ -423,16 +436,18 @@
 
     <div class="view-bar">
       <div class="controls">
+        <button id="btn-undo" title="Letzte Änderung im aktuellen Frame zurücknehmen (Z oder Strg+Z)">↶ Rückgängig (Z)</button>
+        <button id="btn-copy-next" title="Kugeln auf das nächste angezeigte Bild übertragen. Löcher bleiben erhalten. Mit Leertaste bestätigen.">Kugeln → nächster Frame</button>
         <button id="btn-toggle-overlay" title="Komplettes Overlay ein- oder ausblenden, um das reine Rohbild zu sehen (Taste H)">👁️ Overlay: AN (H)</button>
         <button id="btn-red-mode" title="Rot-Anzeige umschalten: Voll → nur Mittelpunkt-Punkt (perfekt fürs 15er-Dreieck!) → Aus (Taste R)">🔴 Rot: Voll (R)</button>
         <button id="btn-add-mode" title="Jeder Linksklick setzt garantiert eine neue Kugel – greift keine Nachbarkugel (Taste A oder Shift+Klick)">➕ Neu-Klick: AUS (A)</button>
         <button id="btn-loupe" title="2,5× Lupe um den Mauszeiger fürs dichte Rot-Dreieck ein-/ausschalten (Taste M)">🔍 Lupe: AUS (M)</button>
       </div>
       <div class="red-stepper">
-        <span>🔴 Einzel-Check:</span>
-        <button id="btn-red-prev" title="Vorherige rote Kugel einzeln hervorheben (Taste Q)">◀ (Q)</button>
+        <span>Einzel-Check</span>
+        <button id="btn-red-prev" title="Vorherige Kugel einzeln hervorheben (Taste Q)">◀ (Q)</button>
         <span id="red-focus-label" style="min-width:64px; text-align:center;">Alle</span>
-        <button id="btn-red-next" title="Nächste rote Kugel einzeln hervorheben (Taste E)">(E) ▶</button>
+        <button id="btn-red-next" title="Nächste Kugel einzeln hervorheben (Taste E)">(E) ▶</button>
         <button id="btn-red-del" class="danger" style="display:none; padding:5px 8px;" title="Nur diese hervorgehobene Rote löschen (Taste X)">✕ (X)</button>
         <button id="btn-red-clear" style="display:none; padding:5px 8px;" title="Einzel-Fokus beenden (Esc)">Alle</button>
       </div>
@@ -466,11 +481,10 @@
         <button id="btn-prev">← Zurück</button>
         <button id="btn-verify" class="primary">✓ Bestätigen &amp; Nächstes (Space)</button>
         <button id="btn-next">Weiter →</button>
-        <button id="btn-undo">↶ Undo (Z)</button>
         <button id="btn-delete" class="danger">🗑 Bild löschen</button>
       </div>
       <div class="hints">
-        <kbd>H</kbd> Overlay aus · <kbd>R</kbd> Rot: Voll/Punkt/Aus · <kbd>Q</kbd>/<kbd>E</kbd> Rot einzeln · <kbd>A</kbd> / <kbd>Shift+Klick</kbd> immer neu setzen · <kbd>M</kbd> Lupe ·
+        <kbd>H</kbd> Overlay aus · <kbd>R</kbd> Gruppe: Voll/Punkt/Aus · <kbd>Q</kbd>/<kbd>E</kbd> Gruppe einzeln · <kbd>A</kbd> / <kbd>Shift+Klick</kbd> immer neu setzen · <kbd>M</kbd> Lupe ·
         <kbd>Ziehen</kbd> schieben · <kbd>Scroll</kbd> Größe · <kbd>Rechtsklick</kbd> löschen
       </div>
     </div>
@@ -479,7 +493,47 @@
   </main>
 
   <script>
-    const CLASSES = [
+    const params = new URLSearchParams(location.search);
+    const mode = ["pyramid", "8ball"].includes(params.get("mode")) ? params.get("mode") : "snooker";
+    const openOnly = params.get("open") === "1";
+    const openFilter = document.getElementById("open-filter");
+    openFilter.href = "?mode=" + mode + (openOnly ? "" : "&open=1");
+    const pyramid = mode === "pyramid", pool = mode === "8ball";
+    document.querySelector('[data-mode="' + mode + '"]').setAttribute("aria-current", "page");
+    document.body.classList.toggle("pool", pool);
+    const groupClass = pyramid ? "pyramid_white" : "red";
+    const groupName = pyramid ? "Weiß" : "Rot";
+    document.getElementById("review-back").href = "?mode=" + mode;
+    const trainButton = document.getElementById("btn-train");
+    trainButton.textContent = "Trainieren & testen";
+    trainButton.title = mode === "snooker" ? "YOLO und Farb-KI separat vergleichen" :
+      "Separate Variante mit bestätigten Bildern trainieren und testen. Live-Modell bleibt aktiv.";
+    const poolYolo = document.getElementById("btn-pool-yolo");
+    if (pool) {
+      trainButton.textContent = "Farb-KI trainieren & testen";
+      trainButton.title = "Ab 8 bestätigten Bildern. Nur bei Verbesserung aktiv. Danach offene Frames neu erkennen.";
+      if (!openOnly && !params.get("review")) poolYolo.style.display = "inline-block";
+    }
+    if (mode !== "snooker") {
+      document.getElementById("btn-autofill-pockets").style.display = "none";
+      document.getElementById("btn-red-mode").title = "Weiße anzeigen (R)";
+      document.getElementById("btn-red-del").title = "Markierte Kugel löschen (X)";
+      document.getElementById("btn-loupe").title = "Lupe (M)";
+    }
+    const poolColors = ["#facc15","#2563eb","#ef4444","#a855f7","#f97316","#16a34a","#983b28"];
+    const poolBalls = Array.from({length:15}, (_, i) => {
+      const n = i+1;
+      return {id:n===8 ? "eight_8" : (n<8 ? "solid_" : "stripe_")+n,
+              label:String(n), key:"", color:n===8 ? "#151515" : poolColors[i%8]};
+    });
+    const CLASSES = pyramid ? [
+      { id:"pyramid_white", label:"Weiß", key:"1", color:"#ffffff" },
+      { id:"pyramid_cue", label:"Gelb", key:"2", color:"#facc15" },
+      { id:"pocket", label:"Loch", key:"9", color:"#22d3ee", isPocket:true }
+    ] : pool ? [
+      {id:"white",label:"Weiß",key:"w",color:"#fff"}, ...poolBalls,
+      {id:"pocket",label:"Loch",key:"l",color:"#22d3ee",isPocket:true}
+    ] : [
       { id: "red",    label: "Rot",     key: "1", color: "#ef4444" },
       { id: "yellow", label: "Gelb",    key: "2", color: "#facc15" },
       { id: "green",  label: "Grün",    key: "3", color: "#22c55e" },
@@ -496,7 +550,7 @@
     let items = [];
     let currentIdx = -1;
     let currentImg = null;
-    let undoStack = [];
+    const undoHistory = new WeakMap();
     let autoCapTimer = null;
     let trainPollTimer = null;
     let toastTimer = null;
@@ -511,7 +565,7 @@
     let loupeEnabled = false;
     let mouseCanvasPt = null;
     let redFocusOrdinal = -1; // -1 = all reds normal; 0..N-1 = spotlight single red
-    const DEFAULT_BALL_R = 14.5;
+    const DEFAULT_BALL_R = pyramid ? 19 : 14.5;
     const DEFAULT_POCKET_R = 21.0;
 
     const btnToggleOverlay = document.getElementById("btn-toggle-overlay");
@@ -553,15 +607,16 @@
       return (it?.boxes || []).filter(b => b.cls !== "pocket").length;
     }
 
-    function getRedBoxIndices(it) {
+    function focusIndices(it) {
       if (!it || !it.boxes) return [];
       const res = [];
       it.boxes.forEach((b, i) => {
-        if (b.cls === "red") res.push(i);
+        if (pool ? b.cls !== 'pocket' : b.cls === groupClass) res.push(i);
       });
       // Sort left-to-right, top-to-bottom so stepping Q/E moves smoothly across the red triangle!
       res.sort((ia, ib) => {
         const a = it.boxes[ia], b = it.boxes[ib];
+        if (pool) return a.x - b.x || a.y - b.y;
         return Math.abs(a.x - b.x) > 14 ? a.x - b.x : a.y - b.y;
       });
       return res;
@@ -569,7 +624,7 @@
 
     function getFocusedRedBoxIdx() {
       const it = curItem();
-      const reds = getRedBoxIndices(it);
+      const reds = focusIndices(it);
       if (redFocusOrdinal < 0 || reds.length === 0) return -1;
       if (redFocusOrdinal >= reds.length) redFocusOrdinal = reds.length - 1;
       return reds[redFocusOrdinal];
@@ -580,7 +635,7 @@
       btnToggleOverlay.classList.toggle("toggle-warn", overlayHidden);
 
       const redText = redMode === "full" ? "🔴 Rot: Voll (R)" : redMode === "dot" ? "🔴 Rot: Punkt (R)" : "🔴 Rot: AUS (R)";
-      btnRedMode.textContent = redText;
+      btnRedMode.textContent = pyramid ? redText.replace("🔴 Rot", "⚪ Weiß") : redText;
       btnRedMode.classList.toggle("toggle-on", redMode === "dot");
       btnRedMode.classList.toggle("toggle-warn", redMode === "off");
 
@@ -590,10 +645,12 @@
       btnLoupe.textContent = loupeEnabled ? "🔍 Lupe: AN (M)" : "🔍 Lupe: AUS (M)";
       btnLoupe.classList.toggle("toggle-on", loupeEnabled);
 
-      const reds = getRedBoxIndices(curItem());
+      const reds = focusIndices(curItem());
       if (redFocusOrdinal >= 0 && reds.length > 0) {
         if (redFocusOrdinal >= reds.length) redFocusOrdinal = reds.length - 1;
-        redFocusLabel.textContent = `Rot ${redFocusOrdinal + 1}/${reds.length}`;
+        const cls = curItem().boxes[reds[redFocusOrdinal]].cls;
+        const name = pool ? (CLASS_MAP[cls]?.label || "?") : groupName;
+        redFocusLabel.textContent = `${name} · ${redFocusOrdinal + 1}/${reds.length}`;
         btnRedDel.style.display = "inline-flex";
         btnRedClear.style.display = "inline-flex";
       } else {
@@ -605,9 +662,9 @@
     }
 
     function stepRedFocus(dir) {
-      const reds = getRedBoxIndices(curItem());
+      const reds = focusIndices(curItem());
       if (reds.length === 0) {
-        showToast("Keine roten Kugeln auf diesem Bild vorhanden.");
+        showToast("Keine passenden Kugeln auf diesem Bild vorhanden.");
         return;
       }
       if (overlayHidden) overlayHidden = false;
@@ -616,6 +673,11 @@
         redFocusOrdinal = dir > 0 ? 0 : reds.length - 1;
       } else {
         redFocusOrdinal = (redFocusOrdinal + dir + reds.length) % reds.length;
+      }
+      if (pool) {
+        const cls = curItem().boxes[reds[redFocusOrdinal]].cls;
+        if (CLASS_MAP[cls]) activeClass = cls;
+        buildPalette();
       }
       updateViewControls();
       draw();
@@ -626,7 +688,7 @@
       for (const c of CLASSES) {
         const btn = document.createElement("button");
         btn.className = "swatch" + (c.isPocket ? " is-pocket" : "") + (c.id === activeClass ? " selected" : "");
-        btn.innerHTML = `<span class="dot" style="background:${c.color}"></span><span>${c.key}: ${c.isPocket ? "🕳️ " : ""}${c.label}</span>`;
+        btn.innerHTML = `<span class="dot" style="background:${c.color}"></span><span>${c.key ? c.key + ": " : ""}${c.isPocket ? "🕳️ " : ""}${c.label}</span>`;
         btn.onclick = () => { activeClass = c.id; buildPalette(); };
         paletteEl.appendChild(btn);
       }
@@ -636,14 +698,18 @@
       return (currentIdx >= 0 && currentIdx < items.length) ? items[currentIdx] : null;
     }
 
-    function pushUndo() {
-      const it = curItem();
+    function pushUndo(it = curItem()) {
       if (!it) return;
-      undoStack.push(JSON.stringify(it.boxes));
-      if (undoStack.length > 40) undoStack.shift();
+      const stack = undoHistory.get(it) || [];
+      const before = JSON.stringify(it.boxes);
+      if (stack.at(-1) !== before) stack.push(before);
+      if (stack.length > 40) stack.shift();
+      undoHistory.set(it, stack);
     }
 
     function updateBadges() {
+      openFilter.textContent = openOnly ? "Alle Bilder anzeigen" :
+        "Nur offene Bilder (" + items.filter(item => !item.verified).length + ")";
       const verified = items.filter(i => i.verified).length;
       const with6 = items.filter(i => countPockets(i) >= 6).length;
       progressBadge.textContent = `${verified} / ${items.length} bestätigt`;
@@ -655,17 +721,27 @@
     function updateCounts() {
       const it = curItem();
       if (!it) {
-        countsBar.textContent = "Noch kein Bild ausgewählt";
+        countsBar.textContent = openOnly ? "Keine offenen Bilder" : "Noch kein Bild ausgewählt";
         return;
       }
       const pCount = countPockets(it);
       const bCount = countBalls(it);
-      const rCount = getRedBoxIndices(it).length;
+      const rCount = focusIndices(it).length;
       const pColor = pCount === 6 ? "#34d399" : "#22d3ee";
       const rColor = rCount === 15 ? "#34d399" : "#fca5a5";
       const status = it.verified ? `<span style="color:#34d399;font-weight:700">✓ Bestätigt</span>` : `<span style="color:#fbbf24">● Offen</span>`;
-      countsBar.innerHTML = `${status} · <strong class="selected-id"></strong> · ${items.length} Bilder · <strong>${bCount} Kugeln</strong> (<span style="color:${rColor};font-weight:700">${rCount} Rot</span>) · <span style="color:${pColor};font-weight:700">${pCount}/6 Löcher</span>`;
+      countsBar.innerHTML = `${status} · <strong class="selected-id"></strong> · ${items.length} Bilder · <strong>${bCount} Kugeln</strong> ${pool ? "" : `(<span style="color:${rColor};font-weight:700">${rCount} ${groupName}</span>)`} · <span style="color:${pColor};font-weight:700">${pCount}/6 Löcher</span>`;
       countsBar.querySelector(".selected-id").textContent = frameId(it);
+      if (pool) {
+        const ids = it.boxes.filter(b => b.cls !== "pocket").map(b => b.cls);
+        const duplicates = [...new Set(ids.filter((id,i) => ids.indexOf(id) !== i))];
+        if (duplicates.length) {
+          const note = document.createElement("strong");
+          note.style.color = "#ffb36b";
+          note.textContent = " · Doppelt: " + duplicates.map(id => CLASS_MAP[id]?.label || "?").join(", ");
+          countsBar.append(note);
+        }
+      }
       updateViewControls();
     }
 
@@ -729,12 +805,12 @@
 
         for (const { b, i } of drawOrder) {
           const isPocket = b.cls === "pocket";
-          const isRed = b.cls === "red";
+          const isRed = b.cls === groupClass;
           const isFocusedRed = i === focusedRedIdx;
           if (isRed && redMode === "off" && !isFocusedRed) continue;
 
           const isDragging = i === dragIdx;
-          const meta = CLASS_MAP[b.cls] || CLASS_MAP.red;
+          const meta = CLASS_MAP[b.cls] || CLASSES[0];
           const r = b.r || (isPocket ? DEFAULT_POCKET_R : DEFAULT_BALL_R);
 
           if (isPocket) {
@@ -765,7 +841,7 @@
 
           // Compact dot mode for Reds (or dimmed non-focused reds while stepping Q/E):
           // Makes any UNLABELED red ball inside the tight 15-red triangle jump right out!
-          if (isRed && !isFocusedRed && (redMode === "dot" || focusedRedIdx >= 0)) {
+          if (!isFocusedRed && ((pool && focusedRedIdx >= 0) || (isRed && (redMode === "dot" || focusedRedIdx >= 0)))) {
             ctx.beginPath();
             ctx.arc(b.x, b.y, isDragging ? 5.2 : 3.6, 0, Math.PI * 2);
             ctx.fillStyle = isDragging ? "#ffffff" : "#34d399";
@@ -797,14 +873,14 @@
           ctx.stroke();
 
           if (!isRed || isFocusedRed || isDragging) {
-            const tag = isFocusedRed ? `R #${redFocusOrdinal + 1}` : (isRed ? "R" : meta.label);
+            const tag = pool ? meta.label : isFocusedRed ? `R #${redFocusOrdinal + 1}` : (isRed ? "R" : meta.label);
             ctx.font = "700 11px system-ui, sans-serif";
             const tw = ctx.measureText(tag).width;
             const tx = b.x - tw / 2;
             const ty = b.y - r - 5;
             ctx.fillStyle = isFocusedRed ? "rgba(113, 63, 18, 0.92)" : "rgba(0,0,0,0.72)";
             ctx.fillRect(tx - 3, ty - 10, tw + 6, 13);
-            ctx.fillStyle = isFocusedRed ? "#fef08a" : meta.color;
+            ctx.fillStyle = isFocusedRed ? "#fef08a" : b.cls === "eight_8" ? "#fff" : meta.color;
             ctx.fillText(tag, tx, ty);
           }
         }
@@ -854,7 +930,7 @@
       }
       filmstripEl.children[currentIdx]?.classList.remove("current");
       currentIdx = idx;
-      undoStack = [];
+      dragIdx = -1;
       hoverIdx = -1;
       redFocusOrdinal = -1;
       const it = items[currentIdx];
@@ -892,12 +968,12 @@
       // ball inside the packed 15-red triangle NEVER grabs a neighbor by mistake!
       let best = -1, bestScore = 9999;
       it.boxes.forEach((b, i) => {
-        if (b.cls === "red" && redMode === "off" && i !== focusedRedIdx && !forRightClick) return;
+        if (b.cls === groupClass && redMode === "off" && i !== focusedRedIdx && !forRightClick) return;
         const isPocket = b.cls === "pocket";
         const r = b.r || (isPocket ? DEFAULT_POCKET_R : DEFAULT_BALL_R);
         const hitR = isPocket
           ? r + 5
-          : (b.cls === "red" && (redMode === "dot" || focusedRedIdx >= 0) && i !== focusedRedIdx)
+          : (b.cls === groupClass && (redMode === "dot" || focusedRedIdx >= 0) && i !== focusedRedIdx)
             ? 7.5
             : Math.min(r * 0.72, 11.0);
         const d = Math.hypot(b.x - x, b.y - y);
@@ -944,6 +1020,7 @@
       const step = ev.shiftKey ? 1.5 : 0.6;
       const curR = Number(b.r || (isPocket ? DEFAULT_POCKET_R : DEFAULT_BALL_R));
       const nextR = Math.max(minR, Math.min(maxR, curR + (ev.deltaY < 0 ? step : -step)));
+      pushUndo();
       b.r = Math.round(nextR * 10) / 10;
       hoverIdx = hit;
       draw();
@@ -1134,7 +1211,20 @@
       }
     }
 
+    let saving = false;
     async function saveCurrent(advance = false) {
+      if (saving) return;
+      saving = true;
+      try {
+        await saveSelection(advance);
+      } catch (error) {
+        alert("Speichern fehlgeschlagen. " + error.message);
+      } finally {
+        saving = false;
+      }
+    }
+
+    async function saveSelection(advance) {
       const it = curItem();
       if (!it) return;
       const pockets = it.boxes.filter(b => b.cls === "pocket");
@@ -1151,6 +1241,18 @@
         return;
       }
       it.verified = true;
+      if (openOnly) {
+        const selected = curItem();
+        const index = items.indexOf(it);
+        if (index < 0) return;
+        items.splice(index, 1);
+        updateBadges();
+        renderFilmstrip();
+        selectIndex(selected === it ? Math.min(index, items.length - 1) : items.indexOf(selected));
+        if (!items.length) showToast("Alle offenen Bilder bestätigt ✓");
+        return;
+      }
+      if (curItem() !== it) advance = false;
       updateBadges();
       renderFilmstrip();
       draw();
@@ -1160,16 +1262,11 @@
         return;
       }
       if (advance) {
-        if (activeClass === "pocket") {
-          const nextNoPocket = items.findIndex((x, i) => i > currentIdx && countPockets(x) < 6);
-          if (nextNoPocket >= 0) { selectIndex(nextNoPocket); return; }
-        }
-        const nextUnverified = items.findIndex((x, i) => i > currentIdx && !x.verified);
-        if (nextUnverified >= 0) {
-          selectIndex(nextUnverified);
-        } else if (currentIdx + 1 < items.length) {
-          selectIndex(currentIdx + 1);
-        }
+        // Checking missing pockets is a separate action (N).
+        let next = items.findIndex((x, i) => i > currentIdx && !x.verified);
+        if (next < 0) next = items.findIndex(x => !x.verified);
+        if (next >= 0) selectIndex(next);
+        else if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1);
       }
     }
 
@@ -1184,6 +1281,11 @@
       btnAutoCap.title = data.skipped || "Frame gespeichert";
       if (data.skipped) return;
       data.item.frame_number ??= (items.at(-1)?.frame_number ?? 0) + 1;
+      if ((data.item.game_mode || "snooker") !== mode) {
+        await loadItems(true);
+        return;
+      }
+      if (pool) data.item.originalBoxes = JSON.stringify(data.item.boxes);
       items.push(data.item);
       updateBadges();
       renderFilmstrip();
@@ -1210,6 +1312,12 @@
       .map(part => part.split("-").map(Number));
     const inReview = number => reviewRanges.some(([first, last = first]) =>
       number >= first && number <= last);
+    if (openOnly) {
+      for (const id of ["train", "autofill-pockets", "apply-range", "apply-session"])
+        document.getElementById("btn-" + id).disabled = true;
+      if (pool) trainButton.disabled = false;
+      else trainButton.title = "Zum Trainieren alle Bilder anzeigen";
+    }
     if (reviewRanges.length) {
       for (const id of ["capture", "autocap", "train", "delete", "apply-range",
                         "apply-session", "autofill-pockets", "redetect"]) {
@@ -1224,6 +1332,9 @@
       items = data.items || [];
       // Compatibility with a running server started before frame numbers were added.
       items.forEach((item, i) => { item.frame_number ??= i + 1; });
+      items = items.filter(item => (item.game_mode || "snooker") === mode);
+      if (openOnly) items = items.filter(item => !item.verified);
+      if (pool) items.forEach(item => { item.originalBoxes = JSON.stringify(item.boxes); });
       if (reviewRanges.length) {
         items = items.filter(item => inReview(item.frame_number));
         const link = document.getElementById("review-back");
@@ -1236,7 +1347,8 @@
         modelBadge.textContent = data.custom_yolo_has_pockets
           ? "✓ Custom 2-Klassen YOLO (Kugeln + Löcher) AKTIV"
           : "✓ Custom RTX-4070 YOLO AKTIV";
-        if (data.snooker_colors_loaded) modelBadge.textContent += " + Snooker-Farb-KI";
+        if (pool && data.pool_colors_loaded) modelBadge.textContent += " + 8-Pool-Farb-KI";
+        if (mode === "snooker" && data.snooker_colors_loaded) modelBadge.textContent += " + Snooker-Farb-KI";
         modelBadge.className = "badge active";
       } else {
         modelBadge.textContent = "Standard YOLO aktiv";
@@ -1255,7 +1367,7 @@
       } else {
         selectIndex(-1);
       }
-      if (data.train_status && data.train_status.state && data.train_status.state !== "idle") {
+      if (data.train_status && (data.train_status.mode || "snooker") === mode && data.train_status.state && data.train_status.state !== "idle") {
         renderTrainStatus(data.train_status);
         if (data.train_status.state === "training" || data.train_status.state === "preparing") {
           startTrainPolling();
@@ -1269,8 +1381,10 @@
       const pct = Math.max(0, Math.min(100, Number(st.progress || 0)));
       trainFill.style.width = pct + "%";
       trainPct.textContent = Math.round(pct) + "%";
+      if (pool && st.pool_colors_loaded && !modelBadge.textContent.includes("8-Pool-Farb-KI"))
+        modelBadge.textContent += " + 8-Pool-Farb-KI";
       if (fromPolling && st.pockets_filled !== undefined) loadItems(true);
-      if (fromPolling && st.snooker_colors_loaded && !modelBadge.textContent.includes("Farb-KI")) {
+      if (mode === "snooker" && fromPolling && st.snooker_colors_loaded && !modelBadge.textContent.includes("Farb-KI")) {
         modelBadge.textContent += " + Snooker-Farb-KI";
       }
     }
@@ -1367,10 +1481,35 @@
       renderTrainStatus(data.status);
       if (data.status.state !== "done") startTrainPolling();
     };
-    document.getElementById("btn-undo").onclick = () => {
+    document.getElementById("btn-copy-next").onclick = ev => {
+      ev.currentTarget.blur();
+      const source = curItem(), target = items[currentIdx + 1];
+      if (!pool || !source) return;
+      if (!target) return showToast("Kein weiterer Frame.");
+      if (target.verified) return showToast("Der nächste Frame ist schon bestätigt.");
+      if (source.width !== target.width || source.height !== target.height)
+        return showToast("Die Bildgrößen unterscheiden sich.");
+      const balls = source.boxes.filter(b => b.cls !== "pocket");
+      if (!balls.length) return showToast("Keine Kugeln zum Kopieren.");
+      if (target.originalBoxes && target.originalBoxes !== JSON.stringify(target.boxes)
+          && !confirm("Eigene Änderungen an den Kugeln in " + frameId(target) + " ersetzen?")) return;
+      pushUndo(target);
+      target.boxes = target.boxes.filter(b => b.cls === "pocket").concat(balls.map(b => ({...b})));
+      selectIndex(currentIdx + 1);
+      renderFilmstrip();
+      updateBadges();
+      showToast(balls.length + " Kugeln kopiert · Prüfen und mit Leertaste bestätigen");
+    };
+
+    document.getElementById("btn-undo").onclick = ev => {
+      ev.currentTarget.blur();
       const it = curItem();
-      if (!it || !undoStack.length) return;
-      it.boxes = JSON.parse(undoStack.pop());
+      if (!it) return;
+      const stack = undoHistory.get(it);
+      if (stack?.length && stack.at(-1) === JSON.stringify(it.boxes)) stack.pop();
+      if (!stack?.length) return showToast("Keine Änderung in diesem Frame.");
+      it.boxes = JSON.parse(stack.pop());
+      dragIdx = hoverIdx = redFocusOrdinal = -1;
       draw();
       renderFilmstrip();
       updateBadges();
@@ -1381,7 +1520,8 @@
     const panel = document.getElementById("redetect-panel");
     const startFrame = document.getElementById("detect-start");
     const submitDetection = document.getElementById("detect-submit");
-    const targetsForDetection = () => items.filter(it => !it.verified && it.frame_number >= startFrame.valueAsNumber);
+    const targetsForDetection = () => items.filter(it => !it.verified && it.frame_number >= startFrame.valueAsNumber
+      && (!pool || !it.originalBoxes || it.originalBoxes === JSON.stringify(it.boxes)));
     function showTargetCount() {
       const targets = targetsForDetection();
       submitDetection.disabled = !targets.length || !startFrame.validity.valid;
@@ -1420,7 +1560,9 @@
           const boxes = data.updates[it.id];
           if (!boxes || it.verified || JSON.stringify(it.boxes) !== before.get(it.id)) continue;
           it.boxes = boxes;
-          if (it === curItem()) { undoStack = []; hoverIdx = -1; redFocusOrdinal = -1; }
+          if (pool) it.originalBoxes = JSON.stringify(boxes);
+          undoHistory.delete(it);
+          if (it === curItem()) { hoverIdx = -1; redFocusOrdinal = -1; }
           changed++;
         }
         renderFilmstrip();
@@ -1434,14 +1576,16 @@
       }
     };
 
-    document.getElementById("btn-train").onclick = async () => {
+    trainButton.onclick = () => train(false);
+    poolYolo.onclick = () => train(true);
+    async function train(detectorOnly) {
       const verified = items.filter(i => i.verified).length;
-      if (verified < 8) {
+      if (mode === "snooker" && verified < 8) {
         alert(`Bitte mindestens 8 Bilder bestätigen (aktuell ${verified}). Empfohlen: 25–40 abwechslungsreiche Bilder!`);
         return;
       }
       if (autoCapTimer) btnAutoCap.click();
-      const res = await fetch("/api/yolo-label/train", { method: "POST" });
+      const res = await fetch("/api/yolo-label/train?mode=" + mode + (detectorOnly ? "&detector_only=true" : ""), { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
         alert(data.detail || "Training konnte nicht gestartet werden.");
@@ -1456,7 +1600,7 @@
       if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
       const k = ev.key.toLowerCase();
       const byKey = CLASSES.find(c => c.key === k)
-        || (k === "w" ? CLASS_MAP.white : null)
+        || (k === "w" ? CLASS_MAP[pyramid ? groupClass : "white"] : null)
         || (k === "l" ? CLASS_MAP.pocket : null);
       if (byKey) {
         activeClass = byKey.id;
@@ -1466,7 +1610,7 @@
       if (k === "h") {
         ev.preventDefault();
         btnToggleOverlay.click();
-      } else if (k === "r") {
+      } else if (!pool && k === "r") {
         ev.preventDefault();
         btnRedMode.click();
       } else if (k === "a") {
@@ -1504,7 +1648,7 @@
         jumpToNextWithoutPockets();
       } else if (ev.code === "Space" || ev.key === "Enter") {
         ev.preventDefault();
-        saveCurrent(true);
+        if (!ev.repeat) saveCurrent(true);
       } else if (ev.key === "ArrowLeft") {
         ev.preventDefault();
         if (currentIdx > 0) selectIndex(currentIdx - 1);
@@ -1512,6 +1656,7 @@
         ev.preventDefault();
         if (currentIdx + 1 < items.length) selectIndex(currentIdx + 1);
       } else if (k === "z") {
+        ev.preventDefault();
         document.getElementById("btn-undo").click();
       } else if (ev.key === "Delete" || ev.key === "Backspace") {
         ev.preventDefault();

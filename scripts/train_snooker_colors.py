@@ -32,7 +32,7 @@ def dataset():
     holdout = set(json.loads((ROOT / "scripts" / "holdout.json").read_text()))
     splits = {name: [] for name in ("train", "val_old", "val_new", "test_old", "test_new", "excluded")}
     for key, row in sorted(meta.items()):
-        if not row.get("verified"):
+        if row.get("game_mode", "snooker") != "snooker" or not row.get("verified"):
             continue
         i = numbers[key]
         balls = [b for b in row["boxes"] if b["cls"] != "pocket"]

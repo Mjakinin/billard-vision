@@ -1,0 +1,65 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spielanalyse</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#091215;color:#e8f4f3;font:15px system-ui;font-variant-numeric:tabular-nums}main{max-width:1800px;margin:auto;padding:2vw}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:18px}h1{font-size:23px;margin:0}small,.dim{color:#9db7ba}b{color:#73efc3}section{display:grid;grid-template-columns:minmax(0,1fr) 325px;gap:20px}article,aside{min-width:0}#stage{position:relative;background:black;border-radius:12px;overflow:hidden}#stage{aspect-ratio:1000/520;width:100%}canvas,video{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}canvas{pointer-events:none}button,select{background:#1b3036;color:inherit;border:1px solid #324a51;border-radius:7px;padding:8px 11px;font:inherit;cursor:pointer}button:hover{background:#28434a}#play{background:#70edbe;color:#06251e;font-weight:bold;min-width:86px}input{accent-color:#70edbe;cursor:pointer}#seek{width:100%;margin:12px 0}#ticks{position:relative;height:9px;margin:0 8px}#ticks i{position:absolute;height:8px;width:2px;background:#629598}#ticks i.pot{background:#74efc3}#list{overflow:auto;max-height:77vh;scrollbar-color:#456169 #101c20}aside,footer{background:#101f24;border:1px solid #23383e;border-radius:12px;padding:14px}#list button{width:100%;text-align:left;border:1px solid transparent;background:transparent;display:grid;grid-template-columns:37px 1fr auto;align-items:center;gap:6px;border-bottom-color:#203338;font-size:14px}#list button:hover,#list button.current{background:#1a3b39;border-color:#50c4a0}#list strong{font-size:17px}#list small{display:block;margin-top:3px}aside h3{margin:0 0 12px}footer{margin-top:14px;line-height:1.6}#event{font-size:18px;margin:6px 0;min-height:30px}label{cursor:pointer}#layers{margin-top:18px;font-size:14px}.raw{color:#6dd6ff}.mask{color:#ff997d}.trk{color:#78ffbb}.pocket{color:#ffdc82}#info{margin-left:auto}#clock{font-family:monospace}#hint{margin-top:12px;font-size:13px} @media(max-width:950px){section{grid-template-columns:1fr}#list{max-height:45vh}main{padding:12px}}
+</style>
+<main><header><h1><b id="mode"></b>　Spielanalyse</h1><span class="dim" id="meta">Lade Analyse …</span></header>
+<section><article><div id="stage"><video id="v" playsinline muted preload="auto"></video><canvas id="c" width="1000" height="520"></canvas></div>
+<input type="range" min="0" max="0" value="0" id="seek" aria-label="Videoposition"><div id="ticks"></div>
+<div class="row"><button id="play">Start</button><button id="prev">−1 Bild</button><button id="next">+1 Bild</button><select id="rate" aria-label="Geschwindigkeit"><option value=".25">0,25×</option><option value=".5">0,5×</option><option selected value="1">1×</option><option value="2">2×</option></select><span id="clock"></span><span id="info"></span></div>
+<div class="row" id="layers"><label class="trk"><input id="track" type="checkbox" checked> Tracker ○</label><label class="raw"><input id="raw" type="checkbox" checked> Detektor □</label><label class="raw"><input id="guess" type="checkbox"> Vorschlag + %</label><label class="mask"><input id="hand" type="checkbox" checked> Handmaske</label><label class="pocket"><input type="checkbox" id="holes"> Löcher</label></div>
+<footer><div id="status"></div><div id="event"></div><div id="details" class="dim"></div><div class="row" style="margin-top:10px"><button id="before">Vor dem Stoß</button><button id="decision">Zur Wertung</button><label><input id="stop" type="checkbox"> Bei Wertung pausieren</label></div></footer>
+<div id="hint" class="dim">Leertaste für Start und Pause · ← / → für Einzelbilder · W = Weiße · Offline-Auswertung ab Aufnahmebeginn · manuelle Korrekturen fehlen<br>Grün zeigt die verfolgte Kugel. Blau zeigt die Erkennung im Einzelbild. Der Prozentwert ist der Detektorwert, keine Wahrscheinlichkeit für die richtige Kugel. Die Lochangabe ist eine Schätzung.</div>
+</article><aside><h3>Stoßprotokoll　<b id="count"></b></h3><div id="list"></div></aside></section></main>
+<script>
+async function init(){
+const [frames,shots,pockets,fps=10,mode='8ball']=await fetch('log').then(r=>r.json());
+const who=mode==='8ball'?'Team ':'Spieler ',last=frames.length-1;
+const $=id=>document.getElementById(id),v=$('v'),ctx=$('c').getContext('2d'),time=i=>Math.floor(i/fps/60)+':'+String(Math.floor(i/fps)%60).padStart(2,'0')+'.'+Math.floor(i*10/fps)%10;
+$('mode').textContent=({'8ball':'8-Pool',pyramid:'Pyramide',snooker:'Snooker'})[mode]||mode;
+$('meta').textContent=frames.length+' Frames · '+fps.toFixed(1)+' fps';
+$('count').textContent=shots.length;
+$('seek').max=last;
+$('before').disabled=$('decision').disabled=!shots.length;
+v.onloadedmetadata=()=>{
+ ctx.canvas.width=v.videoWidth;ctx.canvas.height=v.videoHeight;
+ $('stage').style.aspectRatio=v.videoWidth+'/'+v.videoHeight;
+ render(frame);
+};
+let frame=0,active=-1,selected=null;
+function go(i){i=Math.max(0,Math.min(last,i));v.currentTime=(i+.05)/fps;render(i)}
+function jump(s){selected=s;go(s.start-Math.round(1.5*fps));v.play()}
+function step(d){v.pause();selected=null;go(frame+d)}
+for(const s of shots){
+ const btn=document.createElement('button');btn.innerHTML='<strong>'+String(s.n).padStart(2,'0')+'</strong><span>'+who+s.team+' · '+time(s.start)+'<small>'+(s.cancelled?'Abgebrochen · ':'')+s.msg.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</small></span><b>'+s.pots.map(p=>p[0]).join(' + ')+'</b>';btn.onclick=()=>jump(s);$('list').append(btn);
+ const tick=document.createElement('i');tick.style.left=s.start/Math.max(1,last)*100+'%';if(s.pots.length)tick.className='pot';$('ticks').append(tick)
+}
+function text(t,x,y,color){ctx.font='bold 14px system-ui';ctx.lineWidth=4;ctx.strokeStyle='#041011';ctx.strokeText(t,x,y);ctx.fillStyle=color;ctx.fillText(t,x,y)}
+function render(i){
+ frame=i;const [state,tr,raw,masks,team,hand,pending,events]=frames[i];
+ ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
+ if($('hand').checked)for(const poly of masks){ctx.beginPath();for(const [x,y] of poly)ctx.lineTo(x,y);ctx.closePath();ctx.fillStyle='#ff5a3055';ctx.fill()}
+ if($('holes').checked)for(const [x,y,r] of pockets){ctx.strokeStyle='#ffd663';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.stroke()}
+ if($('raw').checked||$('guess').checked)for(const [x,y,r,c,q] of raw){ctx.lineWidth=1;ctx.strokeStyle='#55cfff';ctx.strokeRect(x-r,y-r,2*r,2*r);if($('guess').checked)text(c+' '+q+'%',Math.min(ctx.canvas.width-64,x-15),y+30,'#69d7ff')}
+ if($('track').checked)for(const [x,y,c] of tr){ctx.lineWidth=1.6;ctx.strokeStyle='#77ffb6';ctx.beginPath();ctx.arc(x,y,15,0,7);ctx.stroke();text(c,x+8,y-11,'#77ffb6')}
+ if(selected&&i>=selected.start)selected=null;
+ const s=selected||shots.findLast(a=>a.start<=i),n=s?s.n:0;
+ if(n!==active){if(active>0)$('list').children[active-1].className='';active=n;if(n){const b=$('list').children[n-1];b.className='current';const l=$('list');l.scrollTop=b.offsetTop-l.firstChild.offsetTop-l.clientHeight/2+30}}
+ $('seek').value=i;$('clock').textContent=time(i)+' / '+time(frames.length)+' · F'+i;
+ $('info').textContent='Tracker '+tr.length+' · Detektor '+raw.length;
+ const done=s&&i>=s.end;
+ $('status').textContent=(n?'Stoß '+n+' · '+who+s.team+' · '+time(s.start)+' → '+time(s.end):'Aufbau')+'　'+({IDLE:'Ruhe',SHOT_IN_PROGRESS:'In Bewegung',SETTLING:'Ausrollen'}[state]||state)+(hand?' · Hand erkannt':'');
+ $('event').textContent=done?s.msg:(n?(selected?'Vorlauf':'Wertung ausstehend'):(shots.length?'Erster Stoß bei '+time(shots[0].start):'Kein Stoß erkannt'));
+ $('details').textContent=done?([s.pots.map(p=>p[1]).join(' / ')||'Keine Kugel gelocht',s.cancelled?'Keine Wertung':pending.includes('white')?'Weiße zurücklegen':('Am Tisch '+who+(team+1))].join('　·　')):'Wähle einen Stoß im Protokoll oder starte das Video.';
+}
+$('play').onclick=()=>v.paused?v.play():v.pause();v.onplay=()=>$('play').textContent='Pause';v.onpause=()=>$('play').textContent='Start';
+$('seek').oninput=e=>{selected=null;go(+e.target.value)};$('rate').onchange=e=>v.playbackRate=+e.target.value;
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('before').onclick=()=>jump(shots[Math.max(0,active-1)]);$('decision').onclick=()=>{v.pause();go(shots[Math.max(0,active-1)].end)};
+$('layers').onchange=()=>render(frame);
+onkeydown=e=>{if(e.target.tagName==='SELECT')return;if(['Space','ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();if(e.code==='Space')$('play').click();else step(e.code==='ArrowRight'?1:-1)}};
+function tick(t){if(!v.paused&&!v.seeking){let i=Math.min(last,Math.floor(t*fps+.001));if(i!==frame){const hit=shots.find(a=>a.end>frame&&a.end<=i);if(hit&&$('stop').checked){v.pause();go(hit.end)}else render(i)}}}
+function sync(){if(v.requestVideoFrameCallback)v.requestVideoFrameCallback((_,m)=>{tick(m.mediaTime);sync()});else requestAnimationFrame(()=>{tick(v.currentTime);sync()})}
+v.onended=()=>render(last);render(0);v.src='video';sync();
+}
+init().catch(err=>document.getElementById('meta').textContent='Analyse nicht lesbar · '+err.message);
+</script></html>
