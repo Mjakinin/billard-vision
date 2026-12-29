@@ -39,7 +39,7 @@ First contact can happen between frames. Players still judge those calls in Snoo
 
 1. Install Python 3.13 with the Python Launcher and Node.js 24 with npm. Automatic video analysis also needs FFmpeg with libx264 on your PATH.
 2. [Download the game models](https://github.com/Mjakinin/billard-vision/releases/tag/v1.0.0) and extract the ZIP into `vision/`. The four files go directly in `vision/models/`. You can try the simulator without them.
-3. Run `Setup_Billard.bat` once, then launch `Start_Billard.bat`. In [Vision Studio](http://127.0.0.1:8765), choose the simulator or connect an MJPEG stream and calibrate the table and pockets. The Android app is a separate project.
+3. Run `Setup_Billard.bat` once, then launch `Start_Billard.bat`. In [Vision Studio](http://127.0.0.1:8765), choose the simulator or connect an MJPEG stream and calibrate the table and pockets. The Android app is a separate project. Any compatible MJPEG source can supply the video.
 4. Add players on the [scoreboard](http://localhost:4321/scoreboard) and check the opening layout. Press **A** in the launcher to record and **Ctrl+C** in the recording window to stop. Open [match analysis](http://127.0.0.1:8765/analysen) to replay the game alongside the shot log. Press **Q** in the launcher to quit.
 
 Use the local setup on a trusted network. If Cloudflared is installed, the launcher can open a public spectator link. Set `VISION_AUTO_TUNNEL=0` before launch to keep the session local.
