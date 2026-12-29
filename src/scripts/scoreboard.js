@@ -3314,7 +3314,34 @@ function showPlaySignal(signal, message) {
   }, 2200);
 }
 
+const recordStatus = document.querySelector("[data-record-status]");
+let recordTimer;
+function showRecording(msg) {
+  if (!recordStatus || isViewerMode) return;
+  clearTimeout(recordTimer);
+  const s = msg.seconds || 0;
+  const duration = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  const active = msg.state === "recording";
+  recordStatus.hidden = false;
+  recordStatus.dataset.state = msg.state;
+  recordStatus.textContent = [
+    active ? "REC " + duration : msg.message,
+    msg.frames && !active ? duration : "",
+    msg.photos ? msg.photos + " Fotos" : "",
+    msg.warning,
+  ].filter(Boolean).join(" · ");
+  if (["done", "warning", "error"].includes(msg.state)) {
+    recordTimer = setTimeout(() => { recordStatus.hidden = true; }, msg.state === "done" ? 8000 : 30000);
+  } else {
+    recordTimer = setTimeout(() => {
+      recordStatus.dataset.state = "error";
+      recordStatus.textContent = "Aufnahmestatus fehlt · am PC prüfen";
+    }, 5500);
+  }
+}
+
 function handleVisionEvent(msg) {
+  if (msg.type === "recording") return showRecording(msg);
   if (msg?.type === "play_signal") {
     showPlaySignal(msg.signal, msg.message);
     return;

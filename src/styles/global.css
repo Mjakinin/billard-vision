@@ -645,6 +645,31 @@ input:focus-visible {
 
 
 /* Full-screen cue on TV, independent of the scrolling score list. */
+.record-status {
+  position: fixed;
+  z-index: 3110;
+  bottom: max(20px, 2vmin);
+  right: max(20px, 2vmin);
+  max-width: calc(100vw - 44px);
+  pointer-events: none;
+  padding: .5em .9em;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: #10191af5;
+  box-shadow: 0 4px 20px #0005;
+  color: #ffce77;
+  font: 700 clamp(13px, 1.8vmin, 21px)/1.3 system-ui;
+  font-variant-numeric: tabular-nums;
+}
+.record-status[data-state="recording"] { color: #fff; }
+.record-status[data-state="recording"]::before {
+  content: "●";
+  margin-right: .4em;
+  color: #ff475d;
+}
+.record-status[data-state="error"], .record-status[data-state="missing"] { background: #911b30; color: white; }
+.record-status[data-state="done"] { color: #66f1c8; }
+
 .play-signal {
   --signal: #ff374d;
   --edge: clamp(5px, 1.45vmin, 20px);

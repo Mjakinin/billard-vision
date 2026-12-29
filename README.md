@@ -1,17 +1,22 @@
-# Snooker Scoreboard
+# Billard Scoreboard · Snooker, 8-Pool und Pyramide
 
-Eigenstaendige Astro-App fuer ein oeffentliches Snooker-Scoreboard.
+Diese Astro-App zeigt Spielstand, Spielerwechsel und Wertungen auf dem TV oder im Browser. Du kannst manuell werten oder den [Billard Vision Tracker](https://github.com/Mjakinin/snooker-vision-tracker) für die Kameraerkennung verbinden.
 
 <img width="1919" height="1079" alt="grafik" src="https://github.com/user-attachments/assets/c97e4566-9d63-43be-b923-2aaf7adb13e4" />
 
-## Funktionen
+## Spielen
 
-- Kurze Startseite unter `/`
-- Scoreboard unter `/scoreboard`
-- Bis zu 20 Spieler
-- Punktebuttons fuer Snooker-Werte und Strafen
-- Automatische Sortierung 2 Sekunden nach einer Punkteaenderung
-- Responsive Layouts fuer Desktop, Tablet und Smartphone
+1. Öffne `/scoreboard` und richte die Spieler ein. Die Startseite liegt unter `/`.
+2. Wähle Snooker, 8-Pool oder Pyramide. Bei verbundenem Tracker prüfst du vor dem ersten Stoß den erkannten Spielmodus und den Startbestand.
+3. Warte im Kamerabetrieb auf die Freigabe. Prüfe bei strittigen Stößen selbst, welche Kugel zuerst getroffen wurde. Eine falsche Wertung kannst du zurücknehmen und manuell korrigieren.
+
+## Mit Kamera und Spielanalyse
+
+Der lokale Windows-Starter `Start_Billard.bat` im Tracker-Repo startet beide Anwendungen. Prüfe dort die Pfade zu den beiden Projektordnern. Das Scoreboard läuft üblicherweise auf Port 4321, Vision Studio auf Port 8765.
+
+- Mit **A** im Starter beginnt eine Aufnahme mit Trainingsbildern. **Strg+C** im Aufnahmefenster beendet sie. Das Scoreboard zeigt Dauer, Fotostand und Warnungen an.
+- Nach dem Speichern findest du das Video mit Stoßprotokoll und einblendbarer Erkennung unter [Vision Studio → Spielanalysen](http://127.0.0.1:8765/analysen). Die Analyse wertet das Video neu aus. Manuelle Korrekturen am Scoreboard fehlen in dieser Ansicht.
+- Kamera, Modelle, Trainingsdaten und Aufnahmen bleiben beim Tracker. Für das Scoreboard allein genügt die folgende Installation.
 
 ## Lokal starten
 
