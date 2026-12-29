@@ -23,7 +23,7 @@ Real-time computer vision pipeline and live match adjudicator for **Snooker**, *
 - **Built-in Vision Studio & YOLO Label Studio**
   Includes browser-based tools for live calibration, raw vs. warped debug overlays, video replay, built-in physics simulation (no camera required), and an integrated `/yolo-label` annotator + one-click fine-tuning workflow.
 - **Isolated Read-Only Online Spectator Stream**
-  Runs a strictly read-only viewer server on port `8766` (zero write/admin endpoints, automatic privacy gate when no match is live or camera mode is off) that can be published via Cloudflare Quick Tunnel for live viewing on `snooker.maxim.tk/scoreboard`.
+  Runs a strictly read-only viewer server on port `8766` (zero write/admin endpoints, automatic privacy gate when no match is live or camera mode is off) that can be published via Cloudflare Quick Tunnel for live viewing on `billard.maxim.tk/scoreboard`.
 
 ---
 

@@ -1,13 +1,13 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
-title Billard Online-Zuschauer-Stream (Read-Only Port 8766 -> snooker.maxim.tk)
+title Billard Online-Zuschauer-Stream (Read-Only Port 8766 -> billard.maxim.tk)
 
 echo ============================================================
 echo   SNOOKER ONLINE ZUSCHAUER-STREAM (NUR ANSICHT / READ-ONLY)
 echo ============================================================
 echo   Oeffnet NUR den geschuetzten Read-Only Port 8766 fuer
-echo   https://snooker.maxim.tk/scoreboard (keine Bedienung moeglich!)
+echo   https://billard.maxim.tk/scoreboard (keine Bedienung moeglich!)
 echo ============================================================
 echo.
 
@@ -41,9 +41,9 @@ if errorlevel 1 (
 )
 
 echo Starte kostenlosen HTTPS-Tunnel fuer Port 8766 (nur Zuschauer-Ansicht)...
-echo Sobald der Link erscheint, wird der fertige snooker.maxim.tk-Link
+echo Sobald der Link erscheint, wird der fertige billard.maxim.tk-Link
 echo direkt angezeigt UND in deine Zwischenablage kopiert!
 echo.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& { $copied = $false; cloudflared tunnel --url http://localhost:8766 --no-autoupdate 2>&1 | ForEach-Object { $line = $_.ToString(); Write-Host $line; if (-not $copied -and $line -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $t = $Matches[0]; $share = 'https://snooker.maxim.tk/scoreboard?live=' + $t; $share | Set-Clipboard; $copied = $true; Write-Host ''; Write-Host '============================================================' -ForegroundColor Green; Write-Host '  ONLINE ZUSCHAUER-LINK (IN ZWISCHENABLAGE KOPIERT!):' -ForegroundColor Green; Write-Host ('  ' + $share) -ForegroundColor Yellow; Write-Host '  Einfach mit Strg+V in WhatsApp/Discord einfuegen!' -ForegroundColor Cyan; Write-Host '  (Nur Ansicht + Vollbild-Kamera - niemand kann was aendern)' -ForegroundColor Gray; Write-Host '============================================================' -ForegroundColor Green; Write-Host '' } } }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& { $copied = $false; cloudflared tunnel --url http://localhost:8766 --no-autoupdate 2>&1 | ForEach-Object { $line = $_.ToString(); Write-Host $line; if (-not $copied -and $line -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $t = $Matches[0]; $share = 'https://billard.maxim.tk/scoreboard?live=' + $t; $share | Set-Clipboard; $copied = $true; Write-Host ''; Write-Host '============================================================' -ForegroundColor Green; Write-Host '  ONLINE ZUSCHAUER-LINK (IN ZWISCHENABLAGE KOPIERT!):' -ForegroundColor Green; Write-Host ('  ' + $share) -ForegroundColor Yellow; Write-Host '  Einfach mit Strg+V in WhatsApp/Discord einfuegen!' -ForegroundColor Cyan; Write-Host '  (Nur Ansicht + Vollbild-Kamera - niemand kann was aendern)' -ForegroundColor Gray; Write-Host '============================================================' -ForegroundColor Green; Write-Host '' } } }"
 pause
 endlocal

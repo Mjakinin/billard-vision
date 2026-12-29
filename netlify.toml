@@ -2,6 +2,8 @@
   base = "scoreboard"
   command = "npm run build"
   publish = "dist"
+  # Build every main push, including changes outside the scoreboard directory.
+  ignore = "exit 1"
 
 [functions]
   directory = "netlify/functions"

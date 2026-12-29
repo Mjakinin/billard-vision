@@ -66,7 +66,7 @@ echo     --^>  http://%COMPUTERNAME%:4321/scoreboard
 if defined LAN_IP echo     --^>  http://%LAN_IP%:4321/scoreboard
 echo.
 echo   ONLINE FUER ZUSCHAUER (IMMER SYNCHRON, NUR ANSICHT):
-echo     --^>  https://snooker.maxim.tk/scoreboard
+echo     --^>  https://billard.maxim.tk/scoreboard
 echo ============================================================
 echo.
 
@@ -106,7 +106,7 @@ start "" "http://localhost:8765/yolo-label"
 goto MENU
 
 :VIEW
-start "" "https://snooker.maxim.tk/scoreboard"
+start "" "https://billard.maxim.tk/scoreboard"
 goto MENU
 
 :STREAM

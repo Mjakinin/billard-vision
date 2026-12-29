@@ -8,7 +8,7 @@ Security & privacy guarantee:
 - Privacy gate: when NO local match is active (is_match_live() is False), no scores/players or camera frames
   are served; when local mode is switched to "Manuell (ohne Kamera)" (pipeline.camera_enabled is False),
   /stream/viewer returns HTTP 403 and drops any active stream immediately while live scores keep syncing.
-- Safe to expose via Cloudflare Quick Tunnel for https://snooker.maxim.tk/scoreboard.
+- Safe to expose via Cloudflare Quick Tunnel for https://billard.maxim.tk/scoreboard.
 """
 
 from __future__ import annotations

@@ -291,7 +291,7 @@ function detectReadOnlyViewerMode() {
   const viewerFlag = getUrlParam("viewer") || getUrlParam("spectator");
   if (viewerFlag === "1" || viewerFlag === "true") return true;
   if (getUrlParam("live")) return true;
-  // Any public internet domain (e.g. https://snooker.maxim.tk) runs strictly as Read-Only Spectator!
+  // Any public internet domain (e.g. https://billard.maxim.tk) runs strictly as Read-Only Spectator!
   return !isLocalEnvironment();
 }
 

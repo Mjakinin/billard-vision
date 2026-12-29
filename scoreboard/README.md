@@ -22,6 +22,8 @@ From the `scoreboard` directory, run `npm ci` and `npm run dev`. Astro prints th
 
 ## Netlify
 
+Every push to [main](https://github.com/Mjakinin/billard-vision/tree/main) triggers a production build for [billard.maxim.tk](https://billard.maxim.tk/scoreboard/).
+
 The root [netlify.toml](../netlify.toml) sets the base directory to `scoreboard`. Netlify uses Node.js 24 to run `npm run build`, publishes `dist` and loads the function from `netlify/functions`. Only the web app and spectator endpoint run on Netlify. Video processing runs locally.
 
 The tracker authenticates with a local publishing key. The function checks it against the configured digest. For your own instance, keep the key outside Git, configure the corresponding digest in the function and set `LIVE_ENDPOINT_URL` on the tracker.

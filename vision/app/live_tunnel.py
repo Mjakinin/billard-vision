@@ -5,7 +5,7 @@ Security guarantee:
 - Tunnels ONLY the strictly read-only viewer port (default 127.0.0.1:8766).
 - Admin port 8765 and local Astro port 4321 are NEVER exposed.
 - Publishes the temporary https://*.trycloudflare.com URL (plus periodic heartbeat)
-  to https://snooker.maxim.tk/api/live-endpoint authenticated with the local
+  to https://billard.maxim.tk/api/live-endpoint authenticated with the local
   gitignored secret (data/live_publish_key.txt), and marks offline cleanly on exit.
 """
 
@@ -27,7 +27,7 @@ log = logging.getLogger("live_tunnel")
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("VISION_DATA_DIR", BASE_DIR / "data"))
 DEFAULT_KEY_PATH = DATA_DIR / "live_publish_key.txt"
-DEFAULT_ENDPOINT_URL = "https://snooker.maxim.tk/api/live-endpoint"
+DEFAULT_ENDPOINT_URL = "https://billard.maxim.tk/api/live-endpoint"
 TUNNEL_URL_RE = re.compile(r"https://[a-z0-9][a-z0-9-]{2,80}\.trycloudflare\.com")
 
 
@@ -122,7 +122,7 @@ class LiveTunnelManager:
             return
         if not self._key:
             log.warning(
-                "Publish-Key (%s) fehlt – Tunnel laeuft ohne Auto-Registrierung auf snooker.maxim.tk.",
+                "Publish-Key (%s) fehlt – Tunnel laeuft ohne Auto-Registrierung auf billard.maxim.tk.",
                 DEFAULT_KEY_PATH,
             )
 
@@ -138,7 +138,7 @@ class LiveTunnelManager:
                     f"http://127.0.0.1:{self.viewer_port}",
                 ]
                 log.info(
-                    "Starte Read-Only Online-Tunnel (nur Port %s) fuer snooker.maxim.tk ...",
+                    "Starte Read-Only Online-Tunnel (nur Port %s) fuer billard.maxim.tk ...",
                     self.viewer_port,
                 )
                 try:
@@ -163,7 +163,7 @@ class LiveTunnelManager:
                         self.current_url = match.group(0)
                         ok = await self._publish(True, self.current_url)
                         log.info(
-                            "Online-Zuschauer-Tunnel aktiv: %s (snooker.maxim.tk Sync: %s)",
+                            "Online-Zuschauer-Tunnel aktiv: %s (billard.maxim.tk Sync: %s)",
                             self.current_url,
                             "OK" if ok else "warte auf Deploy",
                         )

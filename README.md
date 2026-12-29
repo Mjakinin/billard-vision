@@ -6,6 +6,8 @@ I started this personal project during my university’s Christmas break. I moun
 
 ![8-Ball after the break with tracked balls and motion vectors](docs/images/game.jpg)
 
+[Open the spectator scoreboard](https://billard.maxim.tk/scoreboard/) · [Download the models](https://github.com/Mjakinin/billard-vision/releases/tag/v1.0.0)
+
 ## Three games on one table
 
 | Snooker | 8-Ball | Russian Pyramid |
